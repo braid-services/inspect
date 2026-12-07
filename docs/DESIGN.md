@@ -100,8 +100,8 @@ no reason is given (I11).
 An action's error maps by what proc returned (`actionStatus`): NotFound,
 InvalidArgument, ResourceExhausted, or the context's code. A handler's
 error is checked first, because proc's `RemoteError` matches any
-sentinel whose text it carries: a handler that returned "no such
-process" did not mean that the process is gone (I13).
+sentinel whose text is its message: a handler whose error reads
+"proc: no such process" did not find its own process gone (I13).
 
 ## Bounds
 
