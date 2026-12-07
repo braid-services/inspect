@@ -429,6 +429,7 @@ func TestWatchAcrossRestart(t *testing.T) {
 		}
 		c.Stop("a")
 		a := c.Restart("a")
+		synctest.Wait() // the client hears its old connection end, or its watch may go on it
 		spawn(t, a, 1)
 		got, _ := watch(t, t.Context(), c, "a", &inspectv1.WatchRequest{From: resp.GetPosition()})
 		want := []string{fmt.Sprintf("gap→%d:1", a.ID().Incarnation), "#1"}
