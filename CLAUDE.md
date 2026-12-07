@@ -39,7 +39,8 @@ in what order, until v0.2.0.
   is changed there, in github.com/braid-services/proc, not worked around
   here.
 - **Names on the wire say `braid`, names seen from Go say `inspect`:** the
-  proto package `braid.inspect.v1`; error prefixes `inspect: `.
+  proto package `braid.inspect.v1`; error prefixes `inspect: `, but for
+  a handler's error, which `Call` returns with its own text.
 - **Comments are short.** State what the code does or which invariant it
   carries, in one line where possible. Do not narrate the change, justify the
   edit, compare with the previous version, or record history: the deep

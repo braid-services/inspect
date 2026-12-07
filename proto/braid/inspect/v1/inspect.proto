@@ -1,0 +1,351 @@
+// braid.inspect.v1 is the Inspector of a braid.services/proc node: its
+// processes, links and members, what happens on it, and, where the node
+// allows them, actions on its processes. Each node answers for itself.
+syntax = "proto3";
+
+package braid.inspect.v1;
+
+import "braid/proc/v1/proc.proto";
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "braid.services/inspect/proto/braid/inspect/v1;inspectv1";
+
+// Inspector answers for the node that serves it and forwards nothing: a
+// target on another node is InvalidArgument. What a request asks and what
+// its answer says are in its messages alone, never in gRPC metadata.
+service Inspector {
+  // GetNode is the node's snapshot, with what this Inspector serves.
+  rpc GetNode(GetNodeRequest) returns (GetNodeResponse);
+  // ListProcesses lists the node's processes in PID order, a page at a
+  // time. Each call snapshots every process of the node, whatever its page
+  // holds.
+  rpc ListProcesses(ListProcessesRequest) returns (ListProcessesResponse);
+  // GetProcess is a process's snapshot and, if asked, what it says of
+  // itself (proc.WithInspect), produced on its own goroutine.
+  rpc GetProcess(GetProcessRequest) returns (GetProcessResponse);
+  // Send, Call and Exit act on a process of the node, and are
+  // PermissionDenied unless the node allows actions; each is logged on the
+  // node, and is an event.
+  //
+  // Send returns once the message is queued: one the process does not take
+  // is a dead letter, which Watch shows.
+  rpc Send(SendRequest) returns (SendResponse);
+  // Call calls a process and returns its answer, waiting until the
+  // request's deadline, and 30s at most. An answer that is an error is
+  // Unknown, with the error's text.
+  rpc Call(CallRequest) returns (CallResponse);
+  // Exit asks a process to exit; it may still be exiting when Exit returns.
+  rpc Exit(ExitRequest) returns (ExitResponse);
+  // Watch streams the node's events from where the client asks, until the
+  // client cancels, or the node has stopped (Unavailable), after its last
+  // event.
+  rpc Watch(WatchRequest) returns (stream WatchResponse);
+}
+
+message NodeID {
+  string name = 1;
+  uint64 incarnation = 2;
+}
+
+// Position is an event of a node, or the point before it: a node numbers
+// its events from 1 in each incarnation.
+message Position {
+  uint64 incarnation = 1;
+  // The event's number; 0 is before the first.
+  uint64 sequence = 2;
+}
+
+enum LinkState {
+  LINK_STATE_UNSPECIFIED = 0;
+  LINK_STATE_UP = 1;
+  // An outbound link whose dials are backed off until retry_at.
+  LINK_STATE_DOWN = 2;
+}
+
+message Link {
+  NodeID peer = 1;
+  bool outbound = 2;
+  LinkState state = 3;
+  google.protobuf.Timestamp established_at = 4;
+  uint64 reconnects = 5;
+  // Envelopes and their bodies' bytes over the link.
+  uint64 messages = 6;
+  uint64 bytes = 7;
+  string last_error = 8;
+  google.protobuf.Timestamp retry_at = 9;
+  // Outbound: envelopes waiting to be written, and their bodies' bytes.
+  uint32 queued = 10;
+  uint64 queued_bytes = 11;
+  // How many sessions with the peer have ended.
+  uint64 sessions = 12;
+}
+
+// A node the node's Membership reports up.
+message Member {
+  // The incarnation is 0 when the Membership does not know it.
+  NodeID id = 1;
+  // As the Membership reports it: under braid.inspect.addr, where the
+  // node's Inspector is served.
+  map<string, string> metadata = 2;
+}
+
+message NodeInfo {
+  NodeID id = 1;
+  google.protobuf.Timestamp started_at = 2;
+  uint32 processes = 3;
+  uint64 spawned = 4;
+  uint64 exited = 5;
+  uint64 dead_letters = 6;
+  // Ordered by peer name, outbound before inbound.
+  repeated Link links = 7;
+  // What the node's Membership reports up, by name, the node among them
+  // once it reports it; none without a Membership.
+  repeated Member members = 8;
+}
+
+// What an Inspector serves.
+message Server {
+  // The versions of braid.services/inspect and braid.services/proc the node
+  // was built with, as its build information has them: "(devel)" for a
+  // module built from a checkout, its own or one a replace names; empty
+  // when unknown.
+  string version = 1;
+  string proc_version = 2;
+  // Whether Send, Call and Exit are allowed.
+  bool actions = 3;
+  // How many of its latest events the node keeps for Watch.
+  uint32 events_kept = 4;
+  // How many watches, and inspect calls, may run at once.
+  uint32 max_watches = 5;
+  uint32 max_inspects = 6;
+}
+
+enum ProcessState {
+  PROCESS_STATE_UNSPECIFIED = 0;
+  PROCESS_STATE_IDLE = 1;
+  PROCESS_STATE_RUNNING = 2;
+  PROCESS_STATE_WAITING_REPLY = 3;
+  PROCESS_STATE_EXITING = 4;
+}
+
+message Mailbox {
+  uint32 depth = 1;
+  uint32 peak = 2;
+  google.protobuf.Duration oldest_age = 3;
+  // What proc.WithMailboxLimit bounds it to; 0 is no bound.
+  uint32 limit = 4;
+}
+
+message ProcessInfo {
+  braid.proc.v1.PID pid = 1;
+  // proc.WithName; empty for an unnamed process.
+  string name = 2;
+  // proc.WithLabel.
+  string label = 3;
+  // The Go type of its messages.
+  string type = 4;
+  // The process that spawned it; absent for one the node spawned.
+  braid.proc.v1.PID parent = 5;
+  ProcessState state = 6;
+  google.protobuf.Timestamp started_at = 7;
+  Mailbox mailbox = 8;
+  uint64 received = 9;
+  uint64 sent = 10;
+  uint32 calls_in_flight = 11;
+  string last_message = 12;
+  uint32 monitors = 13;
+  // Process links this one holds, not links to nodes.
+  uint32 links = 14;
+  // Processes monitoring or linked to this one.
+  uint32 watchers = 15;
+  bool trap_exit = 16;
+  // The time it has not spent waiting in Receive since it started.
+  google.protobuf.Duration busy = 17;
+  // The time since its last wait in Receive ended; 0 while it waits.
+  google.protobuf.Duration busy_for = 18;
+}
+
+// Target names a process of the node by PID, or by the name it holds there.
+message Target {
+  oneof kind {
+    braid.proc.v1.PID pid = 1;
+    string name = 2;
+  }
+}
+
+message GetNodeRequest {
+  // Leave NodeInfo.links out.
+  bool exclude_links = 1;
+  // Leave NodeInfo.members out, which every node of a cluster lists alike.
+  bool exclude_members = 2;
+}
+
+message GetNodeResponse {
+  NodeInfo node = 1;
+  Server server = 2;
+  // The last event before the snapshot: a watch from it sees every change
+  // after the snapshot, and perhaps some the snapshot shows.
+  Position position = 3;
+  // The node's clock as it took the snapshot.
+  google.protobuf.Timestamp time = 4;
+}
+
+// ListProcessesRequest's filters are ANDed; an empty one matches every
+// process.
+message ListProcessesRequest {
+  // A part of the process's name; a process with none matches only an
+  // empty filter.
+  string name = 1;
+  // The process's label, exactly.
+  string label = 2;
+  ProcessState state = 3;
+  // Only processes whose mailbox holds at least this many items.
+  uint32 min_mailbox = 4;
+  // Only processes whose PID's id is larger: the last of the page before.
+  uint64 after = 5;
+  // At most this many; 0, or more than 1000, is 1000.
+  uint32 limit = 6;
+}
+
+message ListProcessesResponse {
+  repeated ProcessInfo processes = 1;
+  // Whether more processes match, after the last of this page.
+  bool more = 2;
+  // As GetNodeResponse's.
+  Position position = 3;
+  google.protobuf.Timestamp time = 4;
+}
+
+message GetProcessRequest {
+  Target target = 1;
+  // Ask the process what it says of itself (proc.WithInspect).
+  bool inspect = 2;
+  // How long to wait for a busy process to answer: 0 or less is 1s, and
+  // more than 10s is 10s.
+  google.protobuf.Duration inspect_timeout = 3;
+}
+
+message GetProcessResponse {
+  ProcessInfo process = 1;
+  map<string, string> inspect = 2;
+  // Why inspect is empty when it was asked for: the process was busy, or
+  // exited meanwhile.
+  string inspect_error = 3;
+}
+
+message SendRequest {
+  Target target = 1;
+  google.protobuf.Any body = 2;
+}
+
+message SendResponse {}
+
+message CallRequest {
+  Target target = 1;
+  google.protobuf.Any body = 2;
+}
+
+message CallResponse {
+  google.protobuf.Any body = 1;
+}
+
+message ExitRequest {
+  Target target = 1;
+  // Empty is "killed". One of proc's own reasons (normal, shutdown,
+  // noconnection, noproc, goexit, type, denied, mailbox full), or one over
+  // 1 KiB, is InvalidArgument.
+  string reason = 2;
+}
+
+message ExitResponse {}
+
+enum EventKind {
+  EVENT_KIND_UNSPECIFIED = 0;
+  EVENT_KIND_SPAWNED = 1;
+  EVENT_KIND_EXITED = 2;
+  EVENT_KIND_LINK_UP = 3;
+  EVENT_KIND_LINK_DOWN = 4;
+  EVENT_KIND_DEAD_LETTER = 5;
+  EVENT_KIND_MEMBER_UP = 6;
+  EVENT_KIND_MEMBER_DOWN = 7;
+  EVENT_KIND_ACTION = 8;
+}
+
+message WatchRequest {
+  // Follow on from this position: from the event after it. Absent is from
+  // the node's next event. A sequence past its last event is
+  // InvalidArgument.
+  Position from = 1;
+  // Only events of these kinds; none is every kind.
+  repeated EventKind kinds = 2;
+}
+
+message WatchResponse {
+  oneof kind {
+    Event event = 1;
+    Gap gap = 2;
+  }
+}
+
+// Gap says that the watch skips events the node no longer holds, and
+// follows on from next: the events after the client's position and before
+// next are lost to it. A next of another incarnation than the client's
+// position means the node restarted. A client that builds state from
+// events reads a snapshot again.
+message Gap {
+  Position next = 1;
+}
+
+message Event {
+  // Its number in the node's incarnation; see Position.
+  uint64 sequence = 1;
+  google.protobuf.Timestamp time = 2;
+  oneof kind {
+    ProcessInfo spawned = 3;
+    Exited exited = 4;
+    NodeID link_up = 5;
+    LinkDown link_down = 6;
+    DeadLetter dead_letter = 7;
+    // Members lists the member, or lists it no more.
+    Member member_up = 8;
+    Member member_down = 9;
+    // A Send, Call or Exit this node ran.
+    Action action = 10;
+  }
+}
+
+message Exited {
+  ProcessInfo process = 1;
+  string reason = 2;
+}
+
+message LinkDown {
+  NodeID peer = 1;
+  string error = 2;
+}
+
+message DeadLetter {
+  braid.proc.v1.PID from = 1;
+  braid.proc.v1.PID to = 2;
+  // The full name of the message's type; empty for one that could not be
+  // decoded, or that a peer's Policy refused.
+  string type = 3;
+  string reason = 4;
+}
+
+message Action {
+  // Who asked, as the node names its callers: by default the gRPC peer's
+  // address. It and error are cut to 1 KiB.
+  string caller = 1;
+  // "send", "call" or "exit".
+  string method = 2;
+  braid.proc.v1.PID target = 3;
+  // The full name of the message sent, or called with; empty for an exit.
+  string type = 4;
+  // An exit's reason.
+  string reason = 5;
+  // Why it failed; empty if it did not.
+  string error = 6;
+}

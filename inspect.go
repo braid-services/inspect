@@ -1,0 +1,195 @@
+package inspect
+
+import (
+	"cmp"
+	"context"
+	"log/slog"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/peer"
+
+	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
+	"braid.services/proc"
+)
+
+// MetadataKey is the membership metadata key under which a node publishes
+// where its Inspector is served, as host:port: GetNode lists every member
+// with its metadata, so a client that reaches one node's Inspector finds
+// the others'.
+const MetadataKey = "braid.inspect.addr"
+
+const (
+	defaultEventsKept  = 4096
+	defaultMaxWatches  = 16
+	defaultMaxInspects = 8
+	maxPage            = 1000
+	defaultInspectWait = time.Second
+	maxInspectWait     = 10 * time.Second
+	maxCallWait        = 30 * time.Second
+	watchBatch         = 256
+)
+
+// Option configures an Inspector.
+type Option func(*Inspector)
+
+// AllowActions lets clients Send to, Call and Exit the node's processes,
+// which are PermissionDenied without it. Each action is logged, and is an
+// event.
+func AllowActions() Option { return func(in *Inspector) { in.actions = true } }
+
+// WithCaller names who asked for an action, from the ctx of its request:
+// what the application's interceptors verified, such as an mTLS name or a
+// token's subject. Without it, the caller is the gRPC peer's address.
+func WithCaller(f func(context.Context) string) Option {
+	return func(in *Inspector) {
+		if f != nil {
+			in.caller = f
+		}
+	}
+}
+
+// WithLogger sets where actions are logged. Default: slog.Default().
+func WithLogger(l *slog.Logger) Option {
+	return func(in *Inspector) {
+		if l != nil {
+			in.log = l
+		}
+	}
+}
+
+// KeepEvents sets how many of the node's latest events are kept for Watch.
+// Default: 4096.
+func KeepEvents(n int) Option {
+	return func(in *Inspector) {
+		if n > 0 {
+			in.keep = n
+		}
+	}
+}
+
+// MaxWatches sets how many watches may run at once; one more is
+// ResourceExhausted. Default: 16.
+func MaxWatches(n int) Option {
+	return func(in *Inspector) {
+		if n > 0 {
+			in.maxWatches = n
+		}
+	}
+}
+
+// MaxInspects sets how many processes may be asked what they say of
+// themselves at once, each taking a turn on its process's goroutine; one
+// more is ResourceExhausted. Default: 8.
+func MaxInspects(n int) Option {
+	return func(in *Inspector) {
+		if n > 0 {
+			in.maxInspects = n
+		}
+	}
+}
+
+// Inspector serves braid.inspect.v1.Inspector for one node. Its Hooks go in
+// the node's Config, and Register serves it once the node exists. Its
+// methods are the RPCs, which may be called only after Register.
+type Inspector struct {
+	inspectv1.UnimplementedInspectorServer
+	node     atomic.Pointer[proc.Node]
+	events   *ring
+	actions  bool
+	caller   func(context.Context) string
+	log      *slog.Logger
+	keep     int
+	watches  chan struct{} // a slot per watch running
+	inspects chan struct{} // a slot per inspect call running
+	// What New sets the semaphores to; their capacities.
+	maxWatches, maxInspects int
+}
+
+// New returns an Inspector, to give its Hooks to a node's Config and then
+// Register it for the node.
+func New(opts ...Option) *Inspector {
+	in := &Inspector{
+		caller:      peerAddr,
+		log:         slog.Default(),
+		keep:        defaultEventsKept,
+		maxWatches:  defaultMaxWatches,
+		maxInspects: defaultMaxInspects,
+	}
+	for _, o := range opts {
+		o(in)
+	}
+	in.events = newRing(in.keep)
+	in.watches = make(chan struct{}, in.maxWatches)
+	in.inspects = make(chan struct{}, in.maxInspects)
+	return in
+}
+
+// Hooks are what turn the node's spawns, exits, links, members and dead
+// letters into events. They only add to a bounded ring: they never block.
+// Give them to the node's Config.Hooks, beside others with proc.JoinHooks.
+func (in *Inspector) Hooks() proc.Hooks { return hooks{events: in.events} }
+
+// Register serves the Inspector on r for node, whose Config.Hooks hold
+// in's: once per registrar, as gRPC takes a service once. An Inspector
+// serves one node: Register panics given none, or another than it was
+// given before.
+func (in *Inspector) Register(r grpc.ServiceRegistrar, node *proc.Node) {
+	if node == nil {
+		panic("inspect: Register needs a node")
+	}
+	if !in.node.CompareAndSwap(nil, node) && in.node.Load() != node {
+		panic("inspect: an Inspector serves one node")
+	}
+	inspectv1.RegisterInspectorServer(r, in)
+}
+
+// server says what the Inspector serves.
+func (in *Inspector) server() *inspectv1.Server {
+	v := versions()
+	return &inspectv1.Server{
+		Version:     v.inspect,
+		ProcVersion: v.proc,
+		Actions:     in.actions,
+		EventsKept:  uint32(in.keep),
+		MaxWatches:  uint32(in.maxWatches),
+		MaxInspects: uint32(in.maxInspects),
+	}
+}
+
+type moduleVersions struct{ inspect, proc string }
+
+// versions are those of the modules the binary was built with.
+var versions = sync.OnceValue(func() moduleVersions { return buildVersions(debug.ReadBuildInfo()) })
+
+func buildVersions(bi *debug.BuildInfo, ok bool) moduleVersions {
+	var v moduleVersions
+	if !ok {
+		return v
+	}
+	for _, m := range append([]*debug.Module{&bi.Main}, bi.Deps...) {
+		version := m.Version
+		if r := m.Replace; r != nil {
+			version = cmp.Or(r.Version, "(devel)") // a directory, as a checkout is
+		}
+		switch m.Path {
+		case "braid.services/inspect":
+			v.inspect = version
+		case "braid.services/proc":
+			v.proc = version
+		}
+	}
+	return v
+}
+
+// peerAddr is the default caller: the gRPC peer's address, or "" for a
+// request that came by no connection.
+func peerAddr(ctx context.Context) string {
+	if p, ok := peer.FromContext(ctx); ok {
+		return p.Addr.String()
+	}
+	return ""
+}

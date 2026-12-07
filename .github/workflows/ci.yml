@@ -17,6 +17,22 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+      - uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+      # The versions that wrote the committed files, so a new release is not
+      # a diff.
+      - run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - name: Lint and regenerate the protos
+        run: |
+          proc=$(go mod download -json braid.services/proc | jq -r .Dir)
+          diff third_party/braid/proc/v1/proc.proto "$proc/proto/braid/proc/v1/proc.proto" ||
+            (echo "third_party's proc.proto is not the one of the proc go.mod requires" && exit 1)
+          buf lint
+          buf generate
+          test -z "$(git status --porcelain -- '*.pb.go')" || (git status --short -- '*.pb.go' && echo "generated code is stale: run buf generate" && exit 1)
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -d . && exit 1)
       - name: Vet
@@ -27,3 +43,8 @@ jobs:
           version: v2.15.0
       - name: Test
         run: go test -race -count=1 ./...
+      - name: Coverage
+        run: |
+          go test -count=1 -coverprofile="$RUNNER_TEMP/cover.out" .
+          uncovered=$(awk 'NR > 1 && $2 > 0 { runs[$1] += $NF } END { for (b in runs) if (runs[b] == 0) print b }' "$RUNNER_TEMP/cover.out" | sort)
+          [ -z "$uncovered" ] || { echo "statements no test runs:"; echo "$uncovered"; exit 1; }
