@@ -44,7 +44,7 @@ func (in *Inspector) Send(ctx context.Context, req *inspectv1.SendRequest) (*ins
 	if err != nil {
 		return nil, err
 	}
-	a := &inspectv1.Action{Method: "send", Target: pid.Proto(), Type: typeName(b)}
+	a := &inspectv1.Action{Method: "send", Target: pid.Proto(), Type: string(proto.MessageName(b))}
 	return &inspectv1.SendResponse{}, in.act(ctx, a, func() error { return proc.AddrOf[proto.Message](pid).Send(ctx, n, b) })
 }
 
@@ -61,7 +61,7 @@ func (in *Inspector) Call(ctx context.Context, req *inspectv1.CallRequest) (*ins
 	ctx, cancel := context.WithTimeout(ctx, maxCallWait)
 	defer cancel()
 	var answer *anypb.Any
-	a := &inspectv1.Action{Method: "call", Target: pid.Proto(), Type: typeName(b)}
+	a := &inspectv1.Action{Method: "call", Target: pid.Proto(), Type: string(proto.MessageName(b))}
 	err = in.act(ctx, a, func() error {
 		resp, err := proc.AddrOf[proto.Message](pid).Call[proto.Message](ctx, n, b)
 		if err != nil {
@@ -117,10 +117,7 @@ func (in *Inspector) target(t *inspectv1.Target) (*proc.Node, proc.PID, error) {
 
 // body is what a request carries, decoded.
 func body(a *anypb.Any) (proto.Message, error) {
-	if a == nil {
-		return nil, status.Error(codes.InvalidArgument, "inspect: body is required")
-	}
-	m, err := a.UnmarshalNew()
+	m, err := a.UnmarshalNew() // none is an empty type URL
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "inspect: body: %v", err)
 	}

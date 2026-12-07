@@ -64,13 +64,28 @@ in what order, until v0.2.0.
 go test -race -count=1 ./...                         # the suite; always with -race
 go vet ./... && golangci-lint run ./...              # lint (config in .golangci.yml)
 test -z "$(gofmt -l .)"                              # formatting gate
+buf lint && buf generate                             # after editing a .proto
+go test -run '^$' -fuzz '^FuzzWatch$' -fuzztime 5m . # the ring and Watch
+scripts/invariants.sh                                # every invariant of docs/INVARIANTS.md has a guard
+scripts/bugs.sh                                      # each bug put back fails a test
+scripts/bugs.sh fuzz 3m                              # and FuzzWatch finds those of the ring and Watch
+(c=$(mktemp -d) && trap 'rm -rf "$c"' EXIT && GOCACHE=$c go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash --exclude-files '/' --timeout-min 60s --threshold-efficacy 100 .)  # mutation: operators flipped
+ALLOW=testdata/mutation/equivalent.txt scripts/mutate.sh . /tmp/mutation  # mutation: statements and branches removed
 ```
 
 The gate, as CI runs it. Run it before committing:
 
 ```sh
 test -z "$(gofmt -l .)" && go vet ./... && golangci-lint run ./... \
-  && go test -race -count=1 ./...
+  && scripts/invariants.sh && go test -race -count=1 ./...
+```
+
+Then coverage, which must stay at 100%; this prints the statements no
+test runs, and nothing when there are none:
+
+```sh
+go test -count=1 -coverprofile=coverage.out . >/dev/null \
+  && awk 'NR > 1 && $2 > 0 { runs[$1] += $NF } END { for (b in runs) if (runs[b] == 0) print b }' coverage.out
 ```
 
 To work on inspect with proc, a `go.work` (ignored by git) in this

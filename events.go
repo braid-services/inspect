@@ -88,7 +88,7 @@ func (h hooks) OnExit(info proc.Info, reason string) {
 func (h hooks) OnDeadLetter(from, to proc.PID, body proto.Message, reason string) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_DEAD_LETTER, &inspectv1.Event{
 		Kind: &inspectv1.Event_DeadLetter{DeadLetter: &inspectv1.DeadLetter{
-			From: pidTo(from), To: pidTo(to), Type: typeName(body), Reason: text(reason),
+			From: from.Proto(), To: to.Proto(), Type: string(proto.MessageName(body)), Reason: text(reason),
 		}},
 	})
 }

@@ -9,13 +9,36 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
 	"braid.services/proc"
 )
+
+// The ring returns at most n events, and the oldest it holds. In a bubble,
+// so that an add that waits is a deadlock, not a hang.
+// Guards I06.
+func TestRingAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRing(4)
+		for range 3 {
+			r.add(inspectv1.EventKind_EVENT_KIND_SPAWNED, &inspectv1.Event{})
+		}
+		if evs, oldest, _ := r.after(0, 2); len(evs) != 2 || oldest != 1 {
+			t.Fatalf("one short of full: %d events, oldest %d", len(evs), oldest)
+		}
+		for range 3 {
+			r.add(inspectv1.EventKind_EVENT_KIND_SPAWNED, &inspectv1.Event{})
+		}
+		if evs, oldest, _ := r.after(0, 9); len(evs) != 4 || oldest != 3 || evs[0].ev.GetSequence() != 3 {
+			t.Fatalf("overwritten: %d events, oldest %d", len(evs), oldest)
+		}
+	})
+}
 
 func TestBuildVersions(t *testing.T) {
 	if v := buildVersions(nil, false); v != (moduleVersions{}) {
@@ -43,6 +66,7 @@ func TestBuildVersions(t *testing.T) {
 }
 
 // How each error an action may end with reads over gRPC.
+// Guards I13.
 func TestActionStatus(t *testing.T) {
 	for err, want := range map[error]codes.Code{
 		proc.ErrNoProc:                        codes.NotFound,
@@ -68,6 +92,7 @@ func TestActionStatus(t *testing.T) {
 }
 
 // What of a client's goes into an event is cut to maxText, as text.
+// Guards I12.
 func TestClip(t *testing.T) {
 	if got := clip("short"); got != "short" {
 		t.Fatalf("%q", got)
@@ -78,6 +103,7 @@ func TestClip(t *testing.T) {
 	}
 }
 
+// Guards I14.
 func TestErrText(t *testing.T) {
 	if got := errText(nil); got != "" {
 		t.Fatalf("nil: %q", got)
@@ -87,20 +113,13 @@ func TestErrText(t *testing.T) {
 	}
 }
 
+// Guards I14.
 func TestTextMap(t *testing.T) {
 	valid := map[string]string{"k": "v"}
 	if got := textMap(valid); !maps.Equal(got, valid) || reflect.ValueOf(got).UnsafePointer() != reflect.ValueOf(valid).UnsafePointer() {
 		t.Fatalf("a valid map is not passed as it is: %v", got)
 	}
 	if got := textMap(map[string]string{"k\xff": "v", "k": "v\xff"}); !maps.Equal(got, map[string]string{"k�": "v", "k": "v�"}) {
-		t.Fatalf("%q", got)
-	}
-}
-
-// A dead letter that could not be decoded, or that a peer's Policy refused,
-// has no body, and no type.
-func TestTypeName(t *testing.T) {
-	if got := typeName(nil); got != "" {
 		t.Fatalf("%q", got)
 	}
 }

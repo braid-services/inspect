@@ -3,7 +3,7 @@ module braid.services/inspect
 go 1.27.1
 
 require (
-	braid.services/proc v0.1.2-0.20261207193425-4e2dc55f8e10
+	braid.services/proc v0.1.2
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
 )

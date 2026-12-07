@@ -5,25 +5,18 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
 	"braid.services/proc"
-	procv1 "braid.services/proc/proto/braid/proc/v1"
 )
 
 // text is s as valid UTF-8, which a proto string must be: a label, an exit
 // reason or an error's text may be any bytes, and one that cannot be encoded
 // would fail every watch that reaches its event. What proc keeps valid
 // already (node names, process names, members' metadata) goes as it is.
-func text(s string) string {
-	if utf8.ValidString(s) {
-		return s
-	}
-	return strings.ToValidUTF8(s, "\uFFFD")
-}
+func text(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
 
 // textMap is m with its keys and values as text: m itself when they are
 // already, which is Inspect's copy, the caller's own (proc's I41).
@@ -44,14 +37,6 @@ func nodeIDTo(n proc.NodeID) *inspectv1.NodeID {
 	return &inspectv1.NodeID{Name: n.Name, Incarnation: n.Incarnation}
 }
 
-// pidTo is a PID on the wire; absent for the zero PID.
-func pidTo(p proc.PID) *procv1.PID {
-	if p == (proc.PID{}) {
-		return nil
-	}
-	return p.Proto()
-}
-
 // timeTo carries a zero time as an absent timestamp, not the Unix epoch.
 func timeTo(t time.Time) *timestamppb.Timestamp {
 	if t.IsZero() {
@@ -66,14 +51,6 @@ func errText(err error) string {
 		return ""
 	}
 	return text(err.Error())
-}
-
-// typeName is a message's full name, empty for none.
-func typeName(m proto.Message) string {
-	if m == nil {
-		return ""
-	}
-	return string(proto.MessageName(m))
 }
 
 // The enums convert by table: a state the table lacks is unspecified.
@@ -139,7 +116,7 @@ func processInfoTo(p proc.Info) *inspectv1.ProcessInfo {
 		Name:      p.Name,
 		Label:     text(p.Label),
 		Type:      p.Type,
-		Parent:    pidTo(p.Parent),
+		Parent:    p.Parent.Proto(), // absent for the zero PID
 		State:     processStates[p.State],
 		StartedAt: timeTo(p.StartedAt),
 		Mailbox: &inspectv1.Mailbox{

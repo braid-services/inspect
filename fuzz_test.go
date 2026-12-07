@@ -77,6 +77,7 @@ func (w *watcher) read(n int) int {
 // not at all, cancelled, and the node stopped. Once each watch left has
 // read all it can, it checks what Watch promises of each, and fails with
 // the promises broken, as a quoted list of "Name: how".
+// Guards I01, I02, I03, I04, I07.
 func FuzzWatch(f *testing.F) {
 	f.Add([]byte{3, 0, 1, 0, 2, 2, 0, 0, 0, 1, 0, 3, 0, 7, 2, 1, 1, 0})
 	f.Add([]byte{0, 2, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 3, 0, 1, 0, 3, 0, 7})

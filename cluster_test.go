@@ -20,6 +20,7 @@ import (
 
 // A client that reaches one node's Inspector finds every node's through the
 // members it lists, and each answers for its own node alone.
+// Guards I04.
 func TestEveryNodeFoundFromOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		names := []string{"a", "b", "c"}
@@ -73,6 +74,7 @@ func TestEveryNodeFoundFromOne(t *testing.T) {
 
 // A client that stops watching a node, and comes back with the position of
 // the last event it saw, misses nothing the node did meanwhile.
+// Guards I01.
 func TestWatchResumesWithoutGap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, nil, nil, "a", "b", "c")
@@ -96,6 +98,7 @@ func TestWatchResumesWithoutGap(t *testing.T) {
 
 // A node's actions are refused until its owner allows them; then each is
 // in that node's log and events, and in no other node's.
+// Guards I04, I08, I09.
 func TestActionsAllowedPerNode(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		allow := map[string]bool{}

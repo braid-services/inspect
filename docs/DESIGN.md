@@ -1,0 +1,149 @@
+# Design
+
+Why inspect is built as it is. [INVARIANTS.md](INVARIANTS.md) lists what
+it promises and the tests that fail without each promise; this file says
+how the code keeps them.
+
+## One node, open
+
+An Inspector answers for the node that serves it: its snapshots, its
+events, actions on its processes, and the limits on all of them. Reading
+many nodes, joining their answers, keeping history, users and roles, and
+the UI belong to a console, which is one client of the wire,
+`braid.inspect.v1`, and needs nothing else from this module.
+
+The node side is open because it runs inside an application's nodes. What
+limits a console, such as the actions it may take and what it may cost a
+node, is enforced here, in code the application's owners can read.
+
+## Nothing is forwarded
+
+grpcproc's Inspector forwarded a request for another node through the
+node the client reached, which relayed every peer's answers and watches.
+A console's cluster view polled every member through one node each
+second, so that node carried every client's load, on top of its
+production traffic. It also ran a forwarded action as a local one, which
+no `Policy` judged.
+
+Here each RPC refuses a target on another node with InvalidArgument,
+naming the node to ask (`local`). A client connects to each node's
+Inspector directly, so the node it acts on sees it, and that node's
+interceptors judge it. To find those Inspectors, each node publishes its
+Inspector's address in its membership metadata, under `MetadataKey`, and
+`GetNode` lists every member with its metadata. inspect does no
+discovery of its own, and proc's `Member` needs no address.
+
+A console outside the cluster's network cannot dial in. In v0.2.0 each
+node will connect out to it and serve its own Inspector over that
+connection, still for itself alone.
+
+## Events: hooks into one ring
+
+Events come from proc's `Hooks` (`events.go`): spawns, exits, links up
+and down, dead letters, members up and down, and, from `act`, actions.
+A hook adds its event to one ring per node and returns. It takes the
+ring's lock, numbers the event, overwrites the oldest, and wakes the
+watches by closing a channel that it replaces (`ring.add`). Nothing in
+that waits for a watcher. That matters because `OnDeadLetter` for a
+peer's message runs under its link's lock: a hook that waited would
+stall the link (I06).
+
+Each watch keeps its own position, the last sequence it has seen, and
+asks the ring for what comes after it (`ring.after`), in batches of
+256. The ring's memory is fixed by `KeepEvents`, and a watch holds no
+buffer, so memory does not grow with watchers. grpcproc kept a buffer per
+watcher and counted what each missed; here a watch the ring overtakes
+learns it from the ring itself. `ring.after` returns the oldest event
+it holds along with the events, under one lock. When the watch's next
+event is older than that, the watch sends a `Gap` to the oldest held,
+then goes on from there (I02). A position of another incarnation means
+the node restarted: what the client built is of the old node, and the
+watch begins with a gap (I03).
+
+A sequence is not unique across restarts, so a position is the node's
+incarnation and the sequence. A client that resumes after a disconnect
+passes the last position it saw and misses nothing the ring still holds
+(I01).
+
+`GetNode` and `ListProcesses` read the position before their snapshot
+(`position`). proc runs each hook once its snapshots show the change it
+reports (proc's I39). Every event the position covers is therefore in
+the snapshot, and a watch from that position sees every later change,
+some of which the snapshot may also show (I05).
+
+A watch ends with its node. proc's `Node.Stopped` closes once the first
+`Stop` has returned, and after a `Stop` that returned nil no hook runs
+(proc's I40, I11). The watch sends what the ring holds, then ends with
+Unavailable (I07). A gRPC server's `GracefulStop` is then held by no
+watch.
+
+## Actions
+
+`Send`, `Call` and `Exit` are off unless `AllowActions()` turns all three
+on (I08). A console reads a cluster whose owners allowed it nothing more.
+Rules by target or message type may come after v0.1.0.
+
+Every action runs through `act`, which logs it on the node, with its
+caller, target, message type, reason and error, and adds it to the ring
+as an event (I09). The node that ran it is the node that logs it, since
+nothing is forwarded. The caller is whatever `WithCaller` reads from the
+ctx that the application's interceptors set, such as an mTLS name or a
+token's subject; otherwise it is the gRPC peer's address. inspect
+authenticates no one.
+
+proc's `Exit` is never trapped and ends the process with the reason
+given. A supervisor restarts no transient child that ends `normal` or
+`shutdown`, and proc's other reasons say what proc saw, not what a
+client asked for. So `Exit` refuses all of them, and uses `killed` when
+no reason is given (I11).
+
+An action's error maps by what proc returned (`actionStatus`): NotFound,
+InvalidArgument, ResourceExhausted, or the context's code. A handler's
+error is checked first, because proc's `RemoteError` matches any
+sentinel whose text it carries: a handler that returned "no such
+process" did not mean that the process is gone (I13).
+
+## Bounds
+
+A node bounds what its Inspector costs it, whatever clients ask (I12):
+
+- At most `MaxWatches` watches and `MaxInspects` inspect calls run at
+  once. Each inspect call takes a turn on its process's goroutine,
+  between that process's messages. One more is ResourceExhausted: a
+  client that asks too much is refused rather than served at production
+  traffic's expense.
+- A page holds 1000 processes at most, an inspect call waits 10s at most,
+  and a call 30s at most.
+- An exit reason over 1 KiB is refused, and the caller's name and an
+  error's text are cut to 1 KiB, since the ring keeps each.
+
+`ListProcesses` takes proc's snapshot of every process on each call: a
+page bounds the answer, not the work. A console that pages through a
+large node pays that snapshot once per page.
+
+## Text on the wire
+
+protobuf refuses to marshal a string that is not valid UTF-8, and a
+watch whose event fails to marshal would end. proc keeps node names,
+process names and member metadata valid. Labels, exit reasons, errors'
+text, callers and inspect maps are the application's, so `text`,
+`textMap` and `clip` make them valid before they go into a message
+(I14).
+
+## Inspect maps
+
+A process's `WithInspect` map is free text, which a console reads for
+each module's processes: a topic's subscribers, a supervisor's children,
+an elector's term. The convention, which the modules take up in their
+next releases:
+
+- **The label names the kind**, as `<module>.<kind>`: pubsub's
+  `pubsub.topic` and `pubsub.relay`. A console chooses how to read a map
+  by its process's label. actor's `supervisor` and leader's
+  `leader relay` move to `actor.supervisor` and `leader.relay`.
+- **A key keeps its meaning.** A value whose meaning or format changes
+  gets a new key, so a map needs no schema version and no reserved key.
+  Keys are lower-case words joined by `_`, or `.` for a family, as
+  actor's `child.<name>`.
+- **Values are as Go prints them:** counts in decimal, PIDs as
+  `PID.String()`, durations as `time.Duration.String()`.

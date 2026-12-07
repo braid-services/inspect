@@ -101,6 +101,7 @@ func take(t *testing.T, got <-chan *inspectv1.WatchResponse, n int) []string {
 
 // A watch follows on from the client's position, from what the node still
 // holds, and says when it skips what the node no longer does.
+// Guards I01, I02, I03.
 func TestWatchFrom(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, in := solo(t, inspect.KeepEvents(4))
@@ -113,7 +114,7 @@ func TestWatchFrom(t *testing.T) {
 			t.Helper()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			s, _ := watchDirect(ctx, in, req, 16)
+			s, done := watchDirect(ctx, in, req, 16)
 			if got := take(t, s.sent, len(want)); !slices.Equal(got, want) {
 				t.Fatalf("from %v: got %v, want %v", req.GetFrom(), got, want)
 			}
@@ -121,10 +122,15 @@ func TestWatchFrom(t *testing.T) {
 			if len(s.sent) != 0 {
 				t.Fatalf("from %v: more: %v", req.GetFrom(), describe(<-s.sent))
 			}
+			if len(done) != 0 {
+				t.Fatalf("from %v: ended: %v", req.GetFrom(), <-done)
+			}
 		}
 		check(from(inc, 0), "#1", "#2", "#3")
 		check(from(inc, 2), "#3")
-		check(from(inc, 3))
+		check(from(inc, 3)) // the last event: nothing yet, and no error
+		// Another incarnation's, the ring one short of full.
+		check(from(inc-1, 2), fmt.Sprintf("gap→%d:1", inc), "#1", "#2", "#3")
 		spawn(t, n, 3) // events 4-6; the node holds 3-6
 		check(from(inc, 2), "#3", "#4", "#5", "#6")
 		check(from(inc, 1), fmt.Sprintf("gap→%d:3", inc), "#3", "#4", "#5", "#6")
@@ -163,7 +169,45 @@ func TestWatchOvertaken(t *testing.T) {
 	})
 }
 
+// A hook never waits for a watcher: a watch that sends nothing for as long
+// as the node runs holds up no spawn or exit.
+// Guards I06.
+func TestHooksDoNotWaitForWatchers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, in := solo(t, inspect.KeepEvents(4))
+		s, _ := watchDirect(t.Context(), in, &inspectv1.WatchRequest{}, 0) // nothing taken
+		synctest.Wait()
+		for range 100 {
+			w, err := n.Spawn(waiting)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reason := exited(t, n, w.PID())
+			_ = n.Exit(t.Context(), w.PID(), "done")
+			reason()
+		}
+		if len(s.sent) != 0 {
+			t.Fatal("taken")
+		}
+	})
+}
+
+// A watch sends what the ring holds in batches, one after another, with no
+// new event to wake it.
+func TestWatchBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, in := solo(t, inspect.KeepEvents(600))
+		spawn(t, n, 300)
+		s, _ := watchDirect(t.Context(), in, &inspectv1.WatchRequest{From: &inspectv1.Position{Incarnation: n.ID().Incarnation}}, 400)
+		synctest.Wait()
+		if len(s.sent) != 300 {
+			t.Fatalf("sent %d of 300", len(s.sent))
+		}
+	})
+}
+
 // A watch sends only the kinds asked for, and counts the others as seen.
+// Guards I04.
 func TestWatchKinds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, in := solo(t)
@@ -211,6 +255,7 @@ func (f feed) Watch(ctx context.Context) (<-chan proc.MemberEvent, error) {
 }
 
 // Every kind of event, as the node reports it.
+// Guards I14.
 func TestWatchEvents(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		members := feed(make(chan proc.MemberEvent))
@@ -280,6 +325,7 @@ func TestWatchEvents(t *testing.T) {
 }
 
 // Watches run up to MaxWatches at once; one more is refused, until one ends.
+// Guards I12.
 func TestWatchesCapped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, []inspect.Option{inspect.MaxWatches(1)}, nil, "a")
@@ -303,6 +349,7 @@ func TestWatchesCapped(t *testing.T) {
 
 // A watch ends once the node has stopped, after the last of its events:
 // the exits of its processes as it stopped too.
+// Guards I07.
 func TestWatchEndsWhenNodeStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, in := solo(t)
@@ -357,16 +404,16 @@ func TestWatchEndsWhenClientCancels(t *testing.T) {
 func TestWatchSendFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, in := solo(t)
-		spawn(t, n, 1)
 		gone := errors.New("client gone")
-		for _, from := range []*inspectv1.Position{
-			{Incarnation: n.ID().Incarnation},     // an event first
-			{Incarnation: n.ID().Incarnation + 1}, // a gap first
-		} {
+		watch := func(from *inspectv1.Position) {
+			t.Helper()
 			if err := in.Watch(&inspectv1.WatchRequest{From: from}, &stream{ctx: t.Context(), err: gone}); !errors.Is(err, gone) {
 				t.Fatalf("from %v: %v", from, err)
 			}
 		}
+		watch(&inspectv1.Position{Incarnation: n.ID().Incarnation + 1}) // a gap, and no event
+		spawn(t, n, 1)
+		watch(&inspectv1.Position{Incarnation: n.ID().Incarnation}) // an event
 	})
 }
 
@@ -393,6 +440,7 @@ func TestWatchAcrossRestart(t *testing.T) {
 
 // A snapshot's position is read before it: a watch from it hears of every
 // process the snapshot does not show, however the two interleave.
+// Guards I05.
 func TestSnapshotPosition(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, in := solo(t, inspect.KeepEvents(1<<16))

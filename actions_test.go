@@ -49,6 +49,7 @@ func exited(t *testing.T, n *proc.Node, pid proc.PID) func() string {
 	return func() string { return <-reason }
 }
 
+// Guards I06.
 func TestSendAndExit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, allowed, nil, "a")
@@ -72,13 +73,13 @@ func TestSendAndExit(t *testing.T) {
 			t.Fatalf("got %d", v)
 		}
 		_, err := ic.Send(t.Context(), &inspectv1.SendRequest{Target: byName("t")})
-		code(t, err, codes.InvalidArgument)
+		says(t, err, codes.InvalidArgument, "body")
 		_, err = ic.Send(t.Context(), &inspectv1.SendRequest{Target: byName("t"), Body: &anypb.Any{TypeUrl: "type.googleapis.com/no.Such"}})
 		code(t, err, codes.InvalidArgument)
 		_, err = ic.Send(t.Context(), &inspectv1.SendRequest{Body: body})
 		code(t, err, codes.InvalidArgument)
 		_, err = ic.Send(t.Context(), &inspectv1.SendRequest{Target: byName("nobody"), Body: body})
-		code(t, err, codes.NotFound)
+		says(t, err, codes.NotFound, `"nobody"`)
 		_, err = ic.Send(t.Context(), &inspectv1.SendRequest{Target: byPID(proc.PID{Node: "a", Incarnation: n.ID().Incarnation, ID: 999}), Body: body})
 		code(t, err, codes.NotFound)
 
@@ -101,6 +102,7 @@ func TestSendAndExit(t *testing.T) {
 // An Exit gives a reason of the client's, never one of proc's own: a
 // supervisor would not restart a transient child that exits normal or
 // shutdown, and the others say what the node, not a client, decided.
+// Guards I11, I12.
 func TestExitReasons(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, allowed, nil, "a")
@@ -151,6 +153,7 @@ func answering(p *proc.Process[*wrapperspb.Int64Value]) error {
 	}
 }
 
+// Guards I12, I13.
 func TestCall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, allowed, nil, "a")
@@ -210,7 +213,7 @@ func TestCall(t *testing.T) {
 		_, err = call(t.Context(), byName("nobody"), ping(1))
 		code(t, err, codes.NotFound)
 		_, err = call(t.Context(), byName("answers"), nil)
-		code(t, err, codes.InvalidArgument)
+		says(t, err, codes.InvalidArgument, "body")
 		_, err = ic.Call(t.Context(), &inspectv1.CallRequest{Target: byName("answers"), Body: &anypb.Any{TypeUrl: "type.googleapis.com/no.Such"}})
 		code(t, err, codes.InvalidArgument)
 		_, err = call(t.Context(), nil, ping(1))
@@ -234,6 +237,7 @@ func TestCall(t *testing.T) {
 	})
 }
 
+// Guards I08.
 func TestActionsNotAllowed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, nil, nil, "a")
@@ -288,6 +292,7 @@ func (r *records) lines() []string {
 
 // Each action is logged on its node, and is an event, with who asked, what,
 // of which process, and how it ended.
+// Guards I04, I09.
 func TestActionsAudited(t *testing.T) {
 	user := func(ctx context.Context) string {
 		md, _ := metadata.FromIncomingContext(ctx)

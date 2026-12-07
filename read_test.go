@@ -43,7 +43,8 @@ func TestGetNode(t *testing.T) {
 		}
 		links := n.GetLinks()
 		if len(links) != 2 || links[0].GetPeer().GetName() != "b" || !links[0].GetOutbound() || links[1].GetOutbound() ||
-			links[0].GetState() != inspectv1.LinkState_LINK_STATE_UP || links[0].GetEstablishedAt() == nil || links[0].GetMessages() == 0 {
+			links[0].GetState() != inspectv1.LinkState_LINK_STATE_UP || links[0].GetEstablishedAt() == nil || links[0].GetMessages() == 0 ||
+			links[0].GetRetryAt() != nil {
 			t.Fatalf("links %v", links)
 		}
 		s := resp.GetServer()
@@ -65,7 +66,8 @@ func TestGetNode(t *testing.T) {
 func TestServerOptions(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		opts := []inspect.Option{inspect.AllowActions(), inspect.KeepEvents(3), inspect.MaxWatches(2), inspect.MaxInspects(1),
-			inspect.KeepEvents(0), inspect.MaxWatches(-1), inspect.MaxInspects(0), inspect.WithCaller(nil), inspect.WithLogger(nil)} // ignored
+			inspect.KeepEvents(0), inspect.MaxWatches(0), inspect.MaxInspects(0), inspect.KeepEvents(-1), inspect.MaxWatches(-1), inspect.MaxInspects(-1),
+			inspect.WithCaller(nil), inspect.WithLogger(nil)} // ignored
 		c := cluster(t, opts, nil, "a")
 		resp, err := client(c, "a").GetNode(t.Context(), &inspectv1.GetNodeRequest{})
 		if s := resp.GetServer(); err != nil || !s.GetActions() || s.GetEventsKept() != 3 || s.GetMaxWatches() != 2 || s.GetMaxInspects() != 1 {
@@ -154,6 +156,7 @@ func TestListProcessesFilters(t *testing.T) {
 
 // ListProcesses answers a page at a time, in PID order, from after the last
 // of the page before; no page holds more than 1000.
+// Guards I12.
 func TestListProcessesPages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, nil, nil, "a")
@@ -215,6 +218,7 @@ func TestGetProcessWhoseInspectPanics(t *testing.T) {
 	})
 }
 
+// Guards I12.
 func TestGetProcess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, nil, nil, "a", "b")
@@ -242,6 +246,11 @@ func TestGetProcess(t *testing.T) {
 		}
 		if resp.GetInspect()["handled"] != "1" || resp.GetInspectError() != "" || proc.PIDFromProto(resp.GetProcess().GetParent()) != parent.PID() {
 			t.Fatalf("%v", resp)
+		}
+		// One the node spawned has no parent.
+		resp, err = ic.GetProcess(t.Context(), &inspectv1.GetProcessRequest{Target: byPID(parent.PID())})
+		if err != nil || resp.GetProcess().GetParent() != nil {
+			t.Fatalf("%v %v", resp, err)
 		}
 		// By PID, without.
 		resp, err = ic.GetProcess(t.Context(), &inspectv1.GetProcessRequest{Target: byPID(w.PID())})
@@ -277,6 +286,7 @@ func TestGetProcess(t *testing.T) {
 
 // A process of another node is that node's Inspector's to answer for: the
 // error names it, and nothing is forwarded.
+// Guards I10.
 func TestRemoteTargetRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, []inspect.Option{inspect.AllowActions()}, nil, "a", "b")
@@ -318,6 +328,7 @@ func TestRemoteTargetRefused(t *testing.T) {
 
 // A process may be asked what it says of itself by MaxInspects requests at
 // once, as each takes a turn on its goroutine; one more is refused.
+// Guards I12.
 func TestInspectsCapped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, []inspect.Option{inspect.MaxInspects(1)}, nil, "a")

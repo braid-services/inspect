@@ -41,6 +41,9 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
+      # Each invariant of docs/INVARIANTS.md has a test that guards it.
+      - name: Invariants
+        run: scripts/invariants.sh
       - name: Test
         run: go test -race -count=1 ./...
       - name: Coverage
@@ -48,3 +51,6 @@ jobs:
           go test -count=1 -coverprofile="$RUNNER_TEMP/cover.out" .
           uncovered=$(awk 'NR > 1 && $2 > 0 { runs[$1] += $NF } END { for (b in runs) if (runs[b] == 0) print b }' "$RUNNER_TEMP/cover.out" | sort)
           [ -z "$uncovered" ] || { echo "statements no test runs:"; echo "$uncovered"; exit 1; }
+      # Each bug of the list put back fails a test.
+      - name: Bugs
+        run: scripts/bugs.sh

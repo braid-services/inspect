@@ -21,8 +21,8 @@ deleted; git keeps it.
 
 ## Status
 
-Drafted 2026-12-07. Phase 0 is done; Phase 1's proc changes are in proc's
-main, the release v0.1.2 next; Phase 2's port is done, against them.
+Drafted 2026-12-07. Phases 0 to 4 are done, against proc v0.1.2; the
+release v0.1.0, Phase 5, is next.
 
 ## Decisions
 
@@ -43,6 +43,7 @@ main, the release v0.1.2 next; Phase 2's port is done, against them.
 | D13 | The first tag is v0.1.0, and requires the proc release with D8. v0.2.0 adds D14 | Never tag a version not meant to exist, as the proxy keeps it |
 | D14 | A node connects out to a hosted console and serves its own Inspector over that connection, since a cloud service cannot dial into a customer's network. `ConnectTo(endpoint, …)` opens one long-lived stream: the console sends requests on it, and the node answers them and streams the events asked for, with the same RPCs, limits and `AllowActions` as on its port. Each node connects for itself, never for others (D3), sends nothing unasked, and reconnects after a randomized backoff. gRPC serves no requests on a connection its client opened, so the tunnel is a protocol of its own in `braid.inspect.v1`: requests with an ID, and their answers and events on the same stream. An action's caller is logged as the console names it | In v0.2.0, not v0.1.0: the tunnel is the one new design, and v0.1.0's RPCs are shaped to travel in it unchanged. A hosted console needs no agent in the customer's network, only each node's way out to it, through a proxy if need be (gRPC dials through `HTTPS_PROXY`). The endpoint is anything that speaks the protocol: the paid console, or one the customer runs. A node trusts the console's word for who acts |
 | D15 | Not in v0.1.0 (Q1, Q2, Q4): `Query` and log levels, as no braid module answers queries until groups or saga is ported, and a level handler is the application's; `LookupName` and `ListNames`, which need a `proc.Names` no braid module implements yet; each process's inspect map in `ListProcesses` | A client asks `GetProcess` for each map it needs, in parallel, under D11's cap. Each comes back with the strand or the need that brings it (After) |
+| D16 | Inspect maps (Q3): a process's label names its kind, `<module>.<kind>`, as pubsub's `pubsub.topic`; a key keeps its meaning, a changed one taking a new key; values are as Go prints them. No reserved keys, no schema version. `docs/DESIGN.md`, Inspect maps, is the convention | actor's `supervisor` and leader's `leader relay` labels move in their next releases; it holds up no release of inspect |
 
 ## Open questions
 
@@ -51,7 +52,8 @@ settles it, and moves to the decisions once settled.
 
 | # | Question | Default | Settled in |
 |---|---|---|---|
-| Q3 | A console parses each module's inspect map (leader's, pubsub's, actor's), whose keys are free text. Do maps carry a kind and a schema version under reserved keys? | A convention documented here, which the modules take up in their next releases; it does not hold up v0.1.0 | Phase 4 |
+
+None is open.
 
 ## Phase 0: bootstrap
 

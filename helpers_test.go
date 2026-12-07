@@ -2,6 +2,8 @@ package inspect_test
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -22,13 +24,16 @@ func cluster(t *testing.T, opts []inspect.Option, more []proctest.Option, names 
 	inspectors := map[string]*inspect.Inspector{}
 	return proctest.NewWith(t, append([]proctest.Option{
 		proctest.WithConfig(func(name string, cfg *proc.Config) {
-			in := inspect.New(opts...)
+			in := inspect.New(append([]inspect.Option{inspect.WithLogger(quiet)}, opts...)...)
 			inspectors[name] = in
 			cfg.Hooks = proc.JoinHooks(in.Hooks(), cfg.Hooks)
 		}),
 		proctest.WithServices(func(n *proc.Node, s *grpc.Server) { inspectors[n.ID().Name].Register(s, n) }),
 	}, more...), names...)
 }
+
+// quiet is where the tests' actions are logged, unless a test looks.
+var quiet = slog.New(slog.DiscardHandler)
 
 func client(c *proctest.Cluster, node string) inspectv1.InspectorClient {
 	return inspectv1.NewInspectorClient(c.Conn(node))
@@ -46,6 +51,14 @@ func code(t *testing.T, err error, want codes.Code) {
 	t.Helper()
 	if status.Code(err) != want {
 		t.Fatalf("want %v, got %v", want, err)
+	}
+}
+
+// says checks err's code, and that its message names what failed.
+func says(t *testing.T, err error, want codes.Code, names string) {
+	t.Helper()
+	if code(t, err, want); !strings.Contains(status.Convert(err).Message(), names) {
+		t.Fatalf("%v does not say %s", err, names)
 	}
 }
 

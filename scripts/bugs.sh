@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Puts each bug listed below back, one at a time, with go test -overlay, and
+# checks that it is caught. The tree is not touched. It
+# exits 0 only when every bug is caught.
+#
+#   scripts/bugs.sh             each bug: the package's tests fail, and
+#                               which did
+#   scripts/bugs.sh fuzz [time] each bug of the ring and Watch: FuzzWatch
+#                               breaks the promise the bug must break, in
+#                               one of 20 replays of its seeds and the
+#                               tracked corpus, or else, when they all pass,
+#                               by fuzzing within time (default 10m), in a
+#                               copy of the tree, each bug from the tracked
+#                               corpus alone
+#   scripts/bugs.sh list        the names of the bugs FuzzWatch must find
+#
+# BUGS, a comma-separated list of names, puts only those back.
+set -uo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+mode=${1:-tests}
+fuzztime=${2:-10m}
+case $mode in
+tests | fuzz | list) ;;
+*)
+  echo "usage: scripts/bugs.sh [tests | fuzz [time] | list]" >&2
+  exit 2
+  ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+
+fail() {
+  echo "FAIL $*"
+  failures=$((failures + 1))
+}
+
+# corpus resets the copy's fuzz corpus to the files git tracks.
+corpus() {
+  rm -rf "$tree/testdata/fuzz" "$GOCACHE/fuzz"
+  git -C "$root" ls-files -z testdata/fuzz | (cd "$root" && xargs -0 -I{} rsync -R {} "$tree/")
+}
+
+tree=$root
+if [ "$mode" = fuzz ]; then
+  tree=$tmp/tree
+  rsync -a --exclude .git --exclude .claude --exclude 'go.work*' --exclude testdata/fuzz "$root/" "$tree/"
+  export GOWORK=off GOCACHE=$tmp/gocache
+  corpus
+  if ! (cd "$tree" && go test -count=20 -run '^FuzzWatch$' .) >"$tmp/clean.txt" 2>&1; then
+    echo "FAIL the corpus fails with no bug put back"
+    tail -20 "$tmp/clean.txt"
+    exit 1
+  fi
+fi
+
+ran=,
+# bug <name> <promises> <file> <perl substitution>: the file with the
+# substitution made must build, and be caught: by a test that fails, or
+# with fuzz, by FuzzWatch breaking one of promises, a |-separated list;
+# promises - is a bug of what FuzzWatch does not run, for the tests alone.
+bug() {
+  local name=$1 promises=$2 file=$tree/$3 expr=$4
+  if [ "$mode" = list ]; then
+    [ "$promises" = - ] || echo "$name"
+    return 0
+  fi
+  [[ -z ${BUGS:-} || ,$BUGS, == *,$name,* ]] || return 0
+  ran=$ran$name,
+  [[ $mode != fuzz || $promises != - ]] || return 0
+  perl -0pe "$expr" "$file" >"$tmp/$name.go"
+  if cmp -s "$file" "$tmp/$name.go"; then
+    fail "$name: the substitution matched nothing"
+    return
+  fi
+  jq -n --arg file "$file" --arg bug "$tmp/$name.go" '{Replace: {($file): $bug}}' >"$tmp/overlay.json"
+  # FuzzWatch fails with the promises it saw broken, as a quoted list of
+  # "Name: how"; any other failure is not a catch.
+  local caught='--- FAIL'
+  [ "$mode" != fuzz ] || caught="\"($promises): "
+  local start=$SECONDS
+  if [ "$mode" = fuzz ]; then
+    corpus # nothing the last bug's fuzzing found
+    # The corpus 20 times, then the fuzzer if it passed: one that failed
+    # would fail the fuzzer on the same input, which it replays first.
+    (cd "$tree" && go test -count=20 -failfast -run '^FuzzWatch$' -overlay "$tmp/overlay.json" .) >"$tmp/$name.txt" 2>&1
+    if ! grep -q -- '--- FAIL\|build failed\|setup failed' "$tmp/$name.txt"; then
+      (cd "$tree" && go test -run '^$' -fuzz '^FuzzWatch$' -fuzztime "$fuzztime" -overlay "$tmp/overlay.json" .) >>"$tmp/$name.txt" 2>&1
+    fi
+  else
+    (cd "$tree" && go test -race -count=1 -overlay "$tmp/overlay.json" .) >"$tmp/$name.txt" 2>&1
+  fi
+  if grep -qE -- "$caught" "$tmp/$name.txt"; then
+    echo "ok   $name ($((SECONDS - start)) s)"
+    if [ "$mode" = fuzz ]; then
+      grep -m1 -oE "\"($promises): ([^\"\\\\]|\\\\.)*\"" "$tmp/$name.txt" | sed -E 's/^"/       /; s/"$//'
+    else
+      sed -n 's/^--- FAIL: \([A-Za-z0-9_]*\).*/\1/p' "$tmp/$name.txt" | sort -u | paste -sd ' ' - | sed 's/^/       /'
+    fi
+  elif grep -q 'build failed\|setup failed' "$tmp/$name.txt"; then
+    fail "$name: does not build"
+    cat "$tmp/$name.txt"
+  elif grep -q -- '--- FAIL' "$tmp/$name.txt"; then
+    fail "$name: failed otherwise"
+    grep -m5 -- 'panic\|--- FAIL\|_test.go' "$tmp/$name.txt"
+  else
+    fail "$name: not caught"
+    tail -3 "$tmp/$name.txt"
+  fi
+}
+
+events=events.go
+server=server.go
+actions=actions.go
+convert=convert.go
+# Watch(from) sends the event at from again.
+bug cursorOffByOne 'InOrder|GapHonest' $events 's/\t\t\tpos = from\.GetSequence\(\)\n/\t\t\tpos = max(from.GetSequence(), 1) - 1\n/'
+# A watch the node no longer holds the events of follows from the oldest
+# held, and says nothing of what it skipped.
+bug silentGap 'NoneMissed|GapFirst' $events 's/\t\t\tif err := stream\.Send\(&inspectv1\.WatchResponse\{Kind: &inspectv1\.WatchResponse_Gap\{Gap: &inspectv1\.Gap\{Next: next\}\}\}\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n/\t\t\t_ = next\n/'
+# A snapshot is taken before its position is read.
+bug snapshotFirst - $server 's/\tresp := &inspectv1\.ListProcessesResponse\{Position: in\.position\(n\)\}\n(.*?)\tresp\.Time = timestamppb\.Now\(\)\n/\tresp := &inspectv1.ListProcessesResponse{}\n$1\tresp.Position = in.position(n)\n\tresp.Time = timestamppb.Now()\n/s'
+# A hook waits for a watcher to take its event.
+bug blockingHook - $events 's/\tclose\(r\.grown\)\n\tr\.grown = make\(chan struct\{\}\)\n/\tr.mu.Unlock()\n\tr.grown <- struct{}{}\n\tr.mu.Lock()\n/'
+# An action runs without AllowActions.
+bug actionsByDefault - $actions 's/\tif !in\.actions \{/\tif false \&\& !in.actions {/'
+# A target on another node is looked up as one of this node.
+bug remoteTarget - $server 's/\t\tif pid\.Node != n\.ID\(\)\.Name \{/\t\tif false \&\& pid.Node != n.ID().Name {/'
+# ListProcesses answers every process that matches, whatever the limit.
+bug unboundedList - $server 's/\t\tif len\(resp\.Processes\) == limit \{/\t\tif false \&\& len(resp.Processes) == limit {/'
+# Inspect calls at once are not capped.
+bug uncappedInspects - $server 's/\tselect \{\n\tcase in\.inspects <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.inspects \}\(\)\n\tdefault:\n\t\treturn nil, status\.Errorf\(codes\.ResourceExhausted, "inspect: %d inspect calls run already", cap\(in\.inspects\)\)\n\t\}\n//'
+# Watches at once are not capped.
+bug uncappedWatches - $events 's/\tselect \{\n\tcase in\.watches <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.watches \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d watches run already", cap\(in\.watches\)\)\n\t\}\n//'
+# A watch outlives its node.
+bug outlivesNode EndsWithNode $events 's/\t\tcase <-n\.Stopped\(\):\n\t\t\tstopped = true \/\/ what the ring holds goes out first\n//'
+# The kinds asked for are ignored.
+bug kindsIgnored Kinds $events 's/len\(req\.GetKinds\(\)\) > 0 && !slices\.Contains/false \&\& !slices.Contains/'
+# A position of another incarnation is taken as this one's.
+bug incarnationIgnored GapFirst $events 's/\t\tcase from\.GetIncarnation\(\) != inc:\n\t\t\tpos, gap = 0, true[^\n]*\n//'
+# Exit takes proc's own reasons.
+bug reservedReasons - $actions 's/\tcase slices\.Contains\(reserved, reason\):/\tcase false \&\& slices.Contains(reserved, reason):/'
+# An action is not an event.
+bug actionUnrecorded - $actions 's/\tin\.events\.add\(inspectv1\.EventKind_EVENT_KIND_ACTION, [^\n]*\n//'
+# A handler's error reads as the sentinel its text names.
+bug sentinelFirst - $actions 's/\tif re, ok := errors\.AsType\[\*proc\.RemoteError\]\(err\); ok \{\n\t\treturn status\.Error\(codes\.Unknown, re\.Msg\)\n\t\}\n//'
+# An action is not logged.
+bug actionUnlogged - $actions 's/\tin\.log\.LogAttrs\(.*?a\.GetError\(\)\)\)\n/\t_ = slog.LevelInfo\n/s'
+# An Exit's reason goes into the ring whatever its length.
+bug longReasons - $actions 's/\tcase len\(reason\) > maxText:\n\t\treturn nil, status\.Errorf\(codes\.InvalidArgument, "inspect: a reason of %d bytes, over %d", len\(reason\), maxText\)\n//'
+# A call with no deadline of its own waits for ever.
+bug callUnbounded - $actions 's/\tctx, cancel := context\.WithTimeout\(ctx, maxCallWait\)/\tctx, cancel := context.WithCancel(ctx)/'
+# Text goes on the wire as it is, valid UTF-8 or not.
+bug rawText - $convert 's/\{ return strings\.ToValidUTF8\(s, "\\uFFFD"\) \}/{ return strings.Clone(s) }/'
+
+[ "$mode" != list ] || exit 0
+bugs=${BUGS:-}
+for name in ${bugs//,/ }; do
+  [[ $ran == *,$name,* ]] || fail "$name: no such bug"
+done
+[ "$failures" -eq 0 ] && echo "ok: every bug caught" || echo "$failures failed"
+[ "$failures" -eq 0 ]

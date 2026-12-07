@@ -1,11 +1,150 @@
+<p align="center"><img src="https://raw.githubusercontent.com/braid-services/.github/main/braid.svg" alt="" width="100%"></p>
+
 # inspect
 
-The Inspector for [braid.services/proc](https://github.com/braid-services/proc),
-package `inspect`: a gRPC service each node serves for itself, with its
-processes, links, members and events, and, where allowed, actions on its
-processes.
+[![CI](https://github.com/braid-services/inspect/actions/workflows/ci.yml/badge.svg)](https://github.com/braid-services/inspect/actions/workflows/ci.yml)
+[![Coverage: 100%](https://img.shields.io/badge/coverage-100%25-brightgreen)](https://github.com/braid-services/inspect/actions/workflows/ci.yml)
 
-It is being ported from
-[floatdrop/grpcproc](https://github.com/floatdrop/grpcproc)'s inspect
-package. Nothing here is usable yet; [PLAN.md](PLAN.md) says what comes
-and in what order.
+The Inspector of [braid.services/proc](https://github.com/braid-services/proc):
+a gRPC service, `braid.inspect.v1.Inspector`, that each node serves for
+itself. It shows the node's processes, links, members and events and,
+where the node allows it, sends to, calls and stops its processes. A
+node answers only for itself and forwards nothing, so no node carries
+another's load.
+
+```sh
+go get braid.services/inspect
+```
+
+Go 1.27.1 or later, as for proc.
+
+**A prerelease.** The API and the wire may change before v0.1.0.
+
+## Serving it
+
+An Inspector's hooks go in the node's `Config`, and it is registered on
+a gRPC server once the node exists. Serve it on a server and port of its
+own, apart from proc's links: that port is firewalled, authenticated and
+limited on its own.
+
+```go
+in := inspect.New() // inspect.AllowActions() to allow Send, Call and Exit
+node, err := proc.NewNode(proc.Config{
+	// ...
+	Hooks: proc.JoinHooks(in.Hooks(), otherHooks),
+})
+// ...
+srv := grpc.NewServer(opts...) // the application's credentials and interceptors
+in.Register(srv, node)
+go srv.Serve(inspectListener)
+```
+
+## Finding every node's Inspector
+
+Each node puts its Inspector's address, as host:port, in its membership
+metadata under `inspect.MetadataKey` (`braid.inspect.addr`). `GetNode`
+lists the members with their metadata, so a client that reaches one
+Inspector finds every other one. With
+[procetcd](https://github.com/braid-services/etcd):
+
+```go
+withdraw, err := cluster.Register(ctx, node.ID(), nodeAddr,
+	map[string]string{inspect.MetadataKey: inspectAddr})
+```
+
+A `Membership` that reports no metadata, such as proc's
+`StaticMembership`, leaves the addresses to the client's configuration.
+
+## What it answers
+
+| RPC | Answers |
+| --- | --- |
+| `GetNode` | The node: its ID, process count, totals, links and members. Also what this Inspector serves: its version and proc's, whether actions are allowed, the ring's size and the caps |
+| `ListProcesses` | The node's processes in PID order, filtered by name, label, state or mailbox depth, a page at a time (`after` is the last PID's ID of the page before) |
+| `GetProcess` | One process, by PID or name. Ask for `inspect` to get its `proc.WithInspect` map too. The process makes the map on its own goroutine, between messages; `inspect_error` says why the map is empty, when it is |
+| `Send`, `Call`, `Exit` | Actions on a process, if allowed (below) |
+| `Watch` | The node's events as they happen, from where the client asks |
+
+A target is a PID or a registered name of this node. A PID of another
+node is InvalidArgument, naming the node whose Inspector to ask.
+
+## Events
+
+The node's hooks put each spawn, exit, link up or down, dead letter,
+member up or down, and action in one ring: 4096 events by default,
+`KeepEvents(n)` to change it. Each event has a sequence number, which
+with the node's incarnation makes its position.
+
+`Watch(from)` sends the events after `from`, then follows the new ones.
+Filter by kind with `kinds`. A watch whose next event the ring no longer
+holds sends a `Gap` before going on, never a silent skip. This happens
+when the position is too old, when the watch falls behind, or when the
+position is of an earlier incarnation, as after a restart. A client
+reads a snapshot again after a gap.
+
+`GetNode` and `ListProcesses` return the position read before their
+snapshot. A watch from it misses no change the snapshot does not show,
+and may repeat some that it does. A watch ends once the node has
+stopped, with Unavailable, after the node's last event.
+
+## Actions
+
+`Send`, `Call` and `Exit` are PermissionDenied unless the Inspector was
+made with `AllowActions()`, which allows all three. A body is a
+`google.protobuf.Any` of a type the node's binary links.
+
+- `Send` returns once the message is queued. A message of a type the
+  process does not take becomes a dead letter, which `Watch` shows.
+- `Call` returns the process's answer. It waits until the request's
+  deadline, 30s at most. An answer that is an error is Unknown, with the
+  error's own text.
+- `Exit` asks the process to exit with the reason given, or with
+  `killed` when none is given; it may still be exiting when `Exit`
+  returns. It refuses proc's own reasons (`normal`, `shutdown`, …)
+  and any reason over 1 KiB.
+
+Each action is logged on its node, through `WithLogger` (default
+`slog.Default()`), with its caller, target, message type, reason and
+error. It is also an `Action` event. The caller comes from
+`WithCaller(func(ctx) string)`: what the application's interceptors
+verified, such as an mTLS name or a token's subject. Without it, the
+caller is the gRPC peer's address. inspect authenticates no one: the
+server's credentials and interceptors do.
+
+## What it costs a node
+
+A client gets a refusal, never service at production traffic's expense:
+
+- The hooks only add to the ring: constant time, never waiting for a
+  watcher. The ring's memory does not grow with watchers.
+- At most 16 watches at once (`MaxWatches`) and 8 inspect calls
+  (`MaxInspects`); one more is ResourceExhausted.
+- A page holds at most 1000 processes. An inspect call waits 1s by
+  default and 10s at most; a call waits 30s at most.
+- `ListProcesses` snapshots every process of the node on each call,
+  whatever its page holds.
+
+## What is promised
+
+[docs/INVARIANTS.md](docs/INVARIANTS.md) lists each promise, the code
+that keeps it, the proc invariants it builds on, and the tests that fail
+without it. [docs/DESIGN.md](docs/DESIGN.md) says why inspect is built
+this way.
+
+## How it is checked
+
+- A fuzzer adds events, opens watches from any position with any kinds,
+  cancels them and stops the node, and checks each watch: events in
+  order, none twice, none skipped without a gap, the kinds asked for, an
+  end with the node.
+- `scripts/bugs.sh` puts back bugs, each of which a test must catch, and
+  those of the ring and `Watch` the fuzzer too. They include bugs from
+  the grpcproc code this was ported from.
+- Coverage is 100%, and mutation testing runs every week.
+
+## Documentation
+
+- [pkg.go.dev/braid.services/inspect](https://pkg.go.dev/braid.services/inspect):
+  the API.
+- [proto/braid/inspect/v1/inspect.proto](proto/braid/inspect/v1/inspect.proto):
+  the wire, each field with its contract.
