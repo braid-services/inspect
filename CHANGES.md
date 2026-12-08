@@ -1,0 +1,88 @@
+# Changes
+
+Each release says what broke and how to move, what was added, and what was
+fixed.
+
+## v0.1.0 (2026-12-08)
+
+The first release of `braid.services/inspect`: the Inspector of
+braid.services/proc, a gRPC service each node serves for itself, with its
+processes, links, members and events, and, where allowed, actions on its
+processes.
+
+It is pre-1.0: a minor release may break the API or the wire, and its
+notes say how to move. It requires proc v0.2.0.
+
+```sh
+go get braid.services/inspect@v0.1.0
+```
+
+[pkg.go.dev/braid.services/inspect](https://pkg.go.dev/braid.services/inspect)
+has the API, [docs/DESIGN.md](docs/DESIGN.md) why each part is as it is,
+and [docs/INVARIANTS.md](docs/INVARIANTS.md) what the package promises.
+
+### Moving from floatdrop/grpcproc v0.17.0
+
+The package is `github.com/floatdrop/grpcproc/inspect` at v0.17.0, ported
+with no forwarding between nodes, events that resume, and a bounded cost
+on the node. To move:
+
+- **Imports.** Import `braid.services/inspect` for
+  `github.com/floatdrop/grpcproc/inspect`,
+  `braid.services/inspect/proto/braid/inspect/v1` for its `inspectv1`, and
+  braid.services/proc for grpcproc, whose own move its
+  [notes](https://github.com/braid-services/proc/blob/v0.2.0/CHANGES.md)
+  list.
+- **Making one.** `inspect.New(node, opts...)` and `Server.Register(r)`
+  become `in := inspect.New(opts...)`, its hooks in the node's
+  `Config.Hooks` (`[]proc.Hooks{in.Hooks(), …}`), then
+  `in.Register(r, node)` once the node exists. Serve it on a gRPC server
+  and port of its own. `Close` goes: a watch ends once its node has
+  stopped.
+- **Nothing is forwarded.** `WithResolver`, `WithPeers` and every
+  request's `node` field go. A client connects to the Inspector of each
+  node it reads: each node publishes its Inspector's address in its
+  membership metadata under `MetadataKey`, and `GetNode` lists every
+  member with its metadata. A request for another node's process is
+  InvalidArgument, naming the node to ask.
+- **Actions are off by default.** `ReadOnly()` goes: `Send`, `Call` and
+  `Exit` are PermissionDenied unless `AllowActions()` turns all three on.
+  Each is logged on the node, with the caller that `WithCaller` reads from
+  the request's context, or else the client's address, and is an event.
+- **Watch resumes.** `WatchRequest.from` is a `Position`, the node's
+  incarnation and a sequence, and the watch follows on from it. Events the
+  node no longer holds, or of an earlier incarnation, come as a `Gap`, in
+  place of `buffer` and `Event.missed`: the node keeps its latest events
+  in one ring (`KeepEvents`, 4096 by default), not a buffer per watcher.
+  `kinds` filters by kind. `GetNode` and `ListProcesses` return the
+  position read before their snapshot, which a watch follows on from.
+- **`Exit` refuses proc's own reasons** (`normal`, `shutdown`,
+  `noconnection` and the rest), which say what proc saw, not what a
+  client asked for, and one over 1 KiB; with none given it uses `killed`,
+  as before.
+- **Gone, with nothing in their place:** `SetLogLevel`, `Query` and
+  `NoQueries`; `LookupName` and `ListNames`; the converters `Members`,
+  `NodeInfo`, `ProcessInfo` and `Event`; `NodeInfo.advertise` and
+  `metadata`, `Member.addr`, `ProcessInfo`'s `globals`, `wakeups` and
+  `log_level`, and the link totals.
+- **The wire** is `braid.inspect.v1`, not `grpcproc.inspect.v1`, and
+  imports `braid.proc.v1`'s PID.
+
+### Added
+
+- `GetNode`'s `server`: the versions of inspect and proc the node was
+  built with, whether actions are allowed, the events kept, and the caps.
+- `ListProcesses` pages, by `after` and `limit`, and says whether `more`
+  match.
+- Bounds a client cannot lift (`MaxWatches`, 16, and `MaxInspects`, 8,
+  at once; a page of 1000 processes; an inspect call's wait, 1s by
+  default and 10s at most; a call's, 30s at most): one more watch or
+  inspect call is ResourceExhausted.
+
+### Fixed
+
+- `Send` and `Exit` map proc's errors one by one, as `Call` does, not all
+  to Unavailable: an action on a process that does not exist is
+  NotFound, as a read is.
+- Text that is not valid UTF-8, in a label, a reason, an error, a caller
+  or an inspect map, is made valid, so the message carrying it marshals.

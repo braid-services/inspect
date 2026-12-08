@@ -22,8 +22,9 @@ deleted; git keeps it.
 ## Status
 
 Drafted 2026-12-07. Phases 0 to 4 are done, against proc v0.1.2, then
-moved to proc v0.2.0, whose `Hooks` is a struct of funcs; the release
-v0.1.0, Phase 5, is next.
+moved to proc v0.2.0, whose `Hooks` is a struct of funcs. The release
+v0.1.0, Phase 5, is under way: its notes are on main, then come the slow
+checks and the tag.
 
 ## Decisions
 

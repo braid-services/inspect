@@ -18,7 +18,9 @@ go get braid.services/inspect
 
 Go 1.27.1 or later, as for proc.
 
-**A prerelease.** The API and the wire may change before v0.1.0.
+**Pre-1.0.** Until 1.0 a minor release may change the API and the wire;
+[CHANGES.md](CHANGES.md) says what changed and how to move, including
+from floatdrop/grpcproc v0.17.0's `inspect` package.
 
 ## Serving it
 

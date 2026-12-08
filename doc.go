@@ -23,5 +23,8 @@
 // caller (WithCaller). What clients cost the node is bounded: KeepEvents,
 // MaxWatches, MaxInspects, and caps on pages and waits.
 //
-// A prerelease: the API and the wire may change before v0.1.0.
+// Until 1.0 a minor release may change the API and the wire; [CHANGES.md]
+// says how to move.
+//
+// [CHANGES.md]: https://github.com/braid-services/inspect/blob/main/CHANGES.md
 package inspect
