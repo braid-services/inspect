@@ -8,8 +8,8 @@ processes, links, members and events, and, where allowed, actions on its
 processes.
 
 It is ported from floatdrop/grpcproc v0.17.0's inspect package; grpcproc
-is frozen: nothing is fixed there. [PLAN.md](PLAN.md) says what comes and
-in what order, until v0.2.0.
+is frozen: nothing is fixed there. What may come next is under "Later" in
+[docs/DESIGN.md](docs/DESIGN.md).
 
 ## Working rules
 
