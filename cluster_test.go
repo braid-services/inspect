@@ -65,7 +65,7 @@ func TestEveryNodeFoundFromOne(t *testing.T) {
 				From:  &inspectv1.Position{Incarnation: c.Node(name).ID().Incarnation},
 				Kinds: []inspectv1.EventKind{inspectv1.EventKind_EVENT_KIND_SPAWNED},
 			})
-			if ev := (<-got).GetEvent(); proc.PIDFromProto(ev.GetSpawned().GetPid()) != spawned[name] {
+			if ev := next(t, got).GetEvent(); proc.PIDFromProto(ev.GetSpawned().GetPid()) != spawned[name] {
 				t.Fatalf("%s's first spawn: %v", name, ev)
 			}
 		}
@@ -84,7 +84,7 @@ func TestWatchResumesWithoutGap(t *testing.T) {
 		got, _ := watch(t, ctx, c, "b", &inspectv1.WatchRequest{From: &inspectv1.Position{Incarnation: b.ID().Incarnation}})
 		var last *inspectv1.Event
 		for range 2 {
-			last = (<-got).GetEvent()
+			last = next(t, got).GetEvent()
 		}
 		cancel()
 		spawn(t, b, 3) // while no one watches
@@ -146,7 +146,7 @@ func TestActionsAllowedPerNode(t *testing.T) {
 			From:  &inspectv1.Position{Incarnation: c.Node("b").ID().Incarnation},
 			Kinds: []inspectv1.EventKind{inspectv1.EventKind_EVENT_KIND_ACTION},
 		})
-		if a := (<-got).GetEvent().GetAction(); a.GetMethod() != "exit" || a.GetReason() != "killed" {
+		if a := next(t, got).GetEvent().GetAction(); a.GetMethod() != "exit" || a.GetReason() != "killed" {
 			t.Fatalf("%v", a)
 		}
 	})

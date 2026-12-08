@@ -232,18 +232,6 @@ func (ns *nodeStream) closed(t *testing.T) {
 	}
 }
 
-// next is the next frame of a request, which comes within an hour.
-func next(t *testing.T, got <-chan *inspectv1.FromNode) *inspectv1.FromNode {
-	t.Helper()
-	select {
-	case g := <-got:
-		return g
-	case <-time.After(time.Hour):
-		t.Fatal("no frame")
-		return nil
-	}
-}
-
 // watched reads n frames of a watch, as take does.
 func watched(t *testing.T, got <-chan *inspectv1.FromNode, n int) []string {
 	t.Helper()

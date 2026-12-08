@@ -202,8 +202,8 @@ name and an error's text are cut to it.
   TestInspectsCapped, TestListProcessesPages, TestWatchesCapped
 - **Broken on purpose:** `unboundedList`: TestListProcessesPages.
   `uncappedInspects`: TestInspectsCapped. `uncappedWatches`:
-  TestWatchesCapped. `callUnbounded`: TestCall, its call waiting until
-  gRPC's transport gave up. `longReasons`: TestExitReasons. The inspect
+  TestWatchesCapped. `callUnbounded`: TestCall, its call still waiting
+  after a minute. `longReasons`: TestExitReasons. The inspect
   wait uncapped: TestGetProcess. `clip` not cutting: TestClip.
 
 ## I13 An action's error says what happened

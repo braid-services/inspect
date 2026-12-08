@@ -84,9 +84,10 @@ bug() {
   local start=$SECONDS
   if [ "$mode" = fuzz ]; then
     corpus # nothing the last bug's fuzzing found
-    # The corpus 20 times, then the fuzzer if it passed: one that failed
-    # would fail the fuzzer on the same input, which it replays first.
-    (cd "$tree" && go test -count=20 -failfast -run "^$target\$" -overlay "$tmp/overlay.json" .) >"$tmp/$name.txt" 2>&1
+    # The corpus 20 times, every replay run, so that any one may break the
+    # bug's promise; then the fuzzer if they all passed, as it stops at the
+    # first input that fails.
+    (cd "$tree" && go test -count=20 -run "^$target\$" -overlay "$tmp/overlay.json" .) >"$tmp/$name.txt" 2>&1
     if ! grep -q -- '--- FAIL\|build failed\|setup failed' "$tmp/$name.txt"; then
       (cd "$tree" && go test -run '^$' -fuzz "^$target\$" -fuzztime "$fuzztime" -overlay "$tmp/overlay.json" .) >>"$tmp/$name.txt" 2>&1
     fi

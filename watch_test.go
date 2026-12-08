@@ -90,11 +90,7 @@ func take(t *testing.T, got <-chan *inspectv1.WatchResponse, n int) []string {
 	t.Helper()
 	var out []string
 	for range n {
-		r, ok := <-got
-		if !ok {
-			t.Fatalf("the watch ended after %v", out)
-		}
-		out = append(out, describe(r))
+		out = append(out, describe(next(t, got)))
 	}
 	return out
 }
@@ -283,7 +279,7 @@ func TestWatchEvents(t *testing.T) {
 
 		var lines []string
 		for len(lines) < 7 {
-			ev := (<-got).GetEvent()
+			ev := next(t, got).GetEvent()
 			if ev.GetTime() == nil {
 				t.Fatalf("no time: %v", ev)
 			}
@@ -341,7 +337,7 @@ func TestWatchesCapped(t *testing.T) {
 		got, _ := watch(t, t.Context(), c, "a", &inspectv1.WatchRequest{})
 		synctest.Wait()
 		spawn(t, c.Node("a"), 1)
-		if r := <-got; r.GetEvent().GetSpawned() == nil {
+		if r := next(t, got); r.GetEvent().GetSpawned() == nil {
 			t.Fatalf("%v", r)
 		}
 	})

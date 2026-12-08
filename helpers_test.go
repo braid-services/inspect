@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -128,4 +129,21 @@ func watch(t *testing.T, ctx context.Context, c *proctest.Cluster, node string, 
 		}
 	}()
 	return got, end
+}
+
+// next is the next value on got; it fails the test once got closes, or
+// after an hour of a synctest bubble's fake time with none.
+func next[T any](t *testing.T, got <-chan T) T {
+	t.Helper()
+	select {
+	case v, ok := <-got:
+		if !ok {
+			t.Fatal("the stream ended")
+		}
+		return v
+	case <-time.After(time.Hour):
+		t.Fatal("nothing within an hour")
+		var zero T
+		return zero
+	}
 }

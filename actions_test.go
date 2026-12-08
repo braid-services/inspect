@@ -69,7 +69,7 @@ func TestSendAndExit(t *testing.T) {
 		if _, err := ic.Send(t.Context(), &inspectv1.SendRequest{Target: byName("t"), Body: body}); err != nil {
 			t.Fatal(err)
 		}
-		if v := <-got; v != 5 {
+		if v := next(t, got); v != 5 {
 			t.Fatalf("got %d", v)
 		}
 		_, err := ic.Send(t.Context(), &inspectv1.SendRequest{Target: byName("t")})
@@ -205,11 +205,19 @@ func TestCall(t *testing.T) {
 		_, err = call(ctx, byName("answers"), ping(5))
 		code(t, err, codes.DeadlineExceeded)
 		// With no deadline of its own, a call waits 30s at most.
-		start := time.Now()
-		_, err = call(t.Context(), byName("answers"), ping(5))
-		code(t, err, codes.DeadlineExceeded)
-		if waited := time.Since(start); waited != 30*time.Second {
-			t.Errorf("waited %v", waited)
+		start, body, result := time.Now(), anyOf(t, ping(5)), make(chan error, 1)
+		go func() {
+			_, err := ic.Call(t.Context(), &inspectv1.CallRequest{Target: byName("answers"), Body: body})
+			result <- err
+		}()
+		select {
+		case err := <-result:
+			code(t, err, codes.DeadlineExceeded)
+			if waited := time.Since(start); waited != 30*time.Second {
+				t.Errorf("waited %v", waited)
+			}
+		case <-time.After(time.Minute):
+			t.Fatal("a call with no deadline still waits after a minute")
 		}
 
 		_, err = call(t.Context(), byName("nobody"), ping(1))
@@ -338,7 +346,7 @@ func TestActionsAudited(t *testing.T) {
 					t.Fatalf("logged\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 				}
 				for i, method := range []string{"send", "call", "exit"} {
-					a := (<-events).GetEvent().GetAction()
+					a := next(t, events).GetEvent().GetAction()
 					if a.GetMethod() != method || a.GetCaller() != tc.caller || proc.PIDFromProto(a.GetTarget()) != answers.PID() {
 						t.Fatalf("event %d: %v", i, a)
 					}
