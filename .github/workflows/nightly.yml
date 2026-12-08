@@ -1,10 +1,10 @@
 name: Nightly
 
 # What is too slow for every push: the tests many times over under the race
-# detector, on 1 to 8 CPUs; FuzzWatch for longer than its seeds and its
-# tracked corpus, which CI replays; and FuzzWatch finding each bug of the
-# ring and Watch that scripts/bugs.sh puts back (scripts/bugs.sh fuzz),
-# each in a job of its own.
+# detector, on 1 to 8 CPUs; FuzzWatch and FuzzTunnel for longer than their
+# seeds and their tracked corpus, which CI replays; and each finding the
+# bugs of the ring and Watch, or of the stream, that scripts/bugs.sh puts
+# back (scripts/bugs.sh fuzz), each in a job of its own.
 on:
   schedule:
     - cron: "37 4 * * *"
@@ -27,16 +27,20 @@ jobs:
         run: go test -race -count=25 -cpu=1,2,4,8 -timeout=80m ./...
 
   fuzz:
-    name: fuzz
+    name: ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [FuzzWatch, FuzzTunnel]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
       - name: Fuzz for 45 minutes
-        run: go test -run '^$' -fuzz '^FuzzWatch$' -fuzztime 45m .
+        run: go test -run '^$' -fuzz "^${{ matrix.target }}\$" -fuzztime 45m .
       # The input that failed, which the fuzzer wrote under testdata/fuzz, to
       # add there, where every CI run replays it.
       - name: Print the failing input

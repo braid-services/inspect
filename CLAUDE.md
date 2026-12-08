@@ -66,10 +66,11 @@ go vet ./... && golangci-lint run ./...              # lint (config in .golangci
 test -z "$(gofmt -l .)"                              # formatting gate
 buf lint && buf generate                             # after editing a .proto
 go test -run '^$' -fuzz '^FuzzWatch$' -fuzztime 5m . # the ring and Watch
+go test -run '^$' -fuzz '^FuzzTunnel$' -fuzztime 5m . # a console's stream
 scripts/invariants.sh                                # every invariant of docs/INVARIANTS.md has a guard
 scripts/bugs.sh                                      # each bug put back fails a test
-scripts/bugs.sh fuzz 3m                              # and FuzzWatch finds those of the ring and Watch
-(c=$(mktemp -d) && trap 'rm -rf "$c"' EXIT && GOCACHE=$c go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash --exclude-files '/' --timeout-min 60s --threshold-efficacy 100 .)  # mutation: operators flipped
+scripts/bugs.sh fuzz 3m                              # and a fuzzer finds those of the ring, Watch and the stream
+(c=$(mktemp -d) && trap 'rm -rf "$c"' EXIT && GOWORK=off GOCACHE=$c go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash --exclude-files '/' --timeout-min 60s --threshold-efficacy 100 .)  # mutation: operators flipped
 ALLOW=testdata/mutation/equivalent.txt scripts/mutate.sh . /tmp/mutation  # mutation: statements and branches removed
 ```
 
@@ -89,7 +90,8 @@ go test -count=1 -coverprofile=coverage.out . >/dev/null \
 ```
 
 To work on inspect with proc, a `go.work` (ignored by git) in this
-directory with `use . ../proc` builds against the checkout beside it.
+directory with `use . ../proc` builds against the checkout beside it. gremlins copies the module alone, where that `go.work` cannot
+build: each mutant then counts as killed, so it runs with `GOWORK=off`.
 
 ## Tooling caveats
 

@@ -5,14 +5,15 @@
 #
 #   scripts/bugs.sh             each bug: the package's tests fail, and
 #                               which did
-#   scripts/bugs.sh fuzz [time] each bug of the ring and Watch: FuzzWatch
-#                               breaks the promise the bug must break, in
-#                               one of 20 replays of its seeds and the
-#                               tracked corpus, or else, when they all pass,
-#                               by fuzzing within time (default 10m), in a
+#   scripts/bugs.sh fuzz [time] each bug of the ring and Watch, or of the
+#                               tunnel: FuzzWatch, or FuzzTunnel, breaks
+#                               the promise the bug must break, in one of
+#                               20 replays of its seeds and the tracked
+#                               corpus, or else, when they all pass, by
+#                               fuzzing within time (default 10m), in a
 #                               copy of the tree, each bug from the tracked
 #                               corpus alone
-#   scripts/bugs.sh list        the names of the bugs FuzzWatch must find
+#   scripts/bugs.sh list        the names of the bugs a fuzzer must find
 #
 # BUGS, a comma-separated list of names, puts only those back.
 set -uo pipefail
@@ -48,7 +49,7 @@ if [ "$mode" = fuzz ]; then
   rsync -a --exclude .git --exclude .claude --exclude 'go.work*' --exclude testdata/fuzz "$root/" "$tree/"
   export GOWORK=off GOCACHE=$tmp/gocache
   corpus
-  if ! (cd "$tree" && go test -count=20 -run '^FuzzWatch$' .) >"$tmp/clean.txt" 2>&1; then
+  if ! (cd "$tree" && go test -count=20 -run '^Fuzz(Watch|Tunnel)$' .) >"$tmp/clean.txt" 2>&1; then
     echo "FAIL the corpus fails with no bug put back"
     tail -20 "$tmp/clean.txt"
     exit 1
@@ -58,8 +59,9 @@ fi
 ran=,
 # bug <name> <promises> <file> <perl substitution>: the file with the
 # substitution made must build, and be caught: by a test that fails, or
-# with fuzz, by FuzzWatch breaking one of promises, a |-separated list;
-# promises - is a bug of what FuzzWatch does not run, for the tests alone.
+# with fuzz, by the fuzz target $target breaking one of promises, a
+# |-separated list; promises - is a bug of what no fuzz target runs, for
+# the tests alone.
 bug() {
   local name=$1 promises=$2 file=$tree/$3 expr=$4
   if [ "$mode" = list ]; then
@@ -75,8 +77,8 @@ bug() {
     return
   fi
   jq -n --arg file "$file" --arg bug "$tmp/$name.go" '{Replace: {($file): $bug}}' >"$tmp/overlay.json"
-  # FuzzWatch fails with the promises it saw broken, as a quoted list of
-  # "Name: how"; any other failure is not a catch.
+  # A fuzz target fails with the promises it saw broken, as a quoted list
+  # of "Name: how"; any other failure is not a catch.
   local caught='--- FAIL'
   [ "$mode" != fuzz ] || caught="\"($promises): "
   local start=$SECONDS
@@ -84,9 +86,9 @@ bug() {
     corpus # nothing the last bug's fuzzing found
     # The corpus 20 times, then the fuzzer if it passed: one that failed
     # would fail the fuzzer on the same input, which it replays first.
-    (cd "$tree" && go test -count=20 -failfast -run '^FuzzWatch$' -overlay "$tmp/overlay.json" .) >"$tmp/$name.txt" 2>&1
+    (cd "$tree" && go test -count=20 -failfast -run "^$target\$" -overlay "$tmp/overlay.json" .) >"$tmp/$name.txt" 2>&1
     if ! grep -q -- '--- FAIL\|build failed\|setup failed' "$tmp/$name.txt"; then
-      (cd "$tree" && go test -run '^$' -fuzz '^FuzzWatch$' -fuzztime "$fuzztime" -overlay "$tmp/overlay.json" .) >>"$tmp/$name.txt" 2>&1
+      (cd "$tree" && go test -run '^$' -fuzz "^$target\$" -fuzztime "$fuzztime" -overlay "$tmp/overlay.json" .) >>"$tmp/$name.txt" 2>&1
     fi
   else
     (cd "$tree" && go test -race -count=1 -overlay "$tmp/overlay.json" .) >"$tmp/$name.txt" 2>&1
@@ -111,14 +113,16 @@ bug() {
 }
 
 events=events.go
+tunnel=tunnel.go
 server=server.go
 actions=actions.go
 convert=convert.go
+target=FuzzWatch
 # Watch(from) sends the event at from again.
 bug cursorOffByOne 'InOrder|GapHonest' $events 's/\t\t\tpos = from\.GetSequence\(\)\n/\t\t\tpos = max(from.GetSequence(), 1) - 1\n/'
 # A watch the node no longer holds the events of follows from the oldest
 # held, and says nothing of what it skipped.
-bug silentGap 'NoneMissed|GapFirst' $events 's/\t\t\tif err := stream\.Send\(&inspectv1\.WatchResponse\{Kind: &inspectv1\.WatchResponse_Gap\{Gap: &inspectv1\.Gap\{Next: next\}\}\}\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n/\t\t\t_ = next\n/'
+bug silentGap 'NoneMissed|GapFirst' $events 's/\t\t\tif err := send\(&inspectv1\.WatchResponse\{Kind: &inspectv1\.WatchResponse_Gap\{Gap: &inspectv1\.Gap\{Next: next\}\}\}\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n/\t\t\t_ = next\n/'
 # A snapshot is taken before its position is read.
 bug snapshotFirst - $server 's/\tresp := &inspectv1\.ListProcessesResponse\{Position: in\.position\(n\)\}\n(.*?)\tresp\.Time = timestamppb\.Now\(\)\n/\tresp := &inspectv1.ListProcessesResponse{}\n$1\tresp.Position = in.position(n)\n\tresp.Time = timestamppb.Now()\n/s'
 # A hook waits for a watcher to take its event.
@@ -153,6 +157,14 @@ bug longReasons - $actions 's/\tcase len\(reason\) > maxText:\n\t\treturn nil, s
 bug callUnbounded - $actions 's/\tctx, cancel := context\.WithTimeout\(ctx, maxCallWait\)/\tctx, cancel := context.WithCancel(ctx)/'
 # Text goes on the wire as it is, valid UTF-8 or not.
 bug rawText - $convert 's/\{ return strings\.ToValidUTF8\(s, "\\uFFFD"\) \}/{ return strings.Clone(s) }/'
+target=FuzzTunnel
+# A watch's frames go out under the ID of the request taken last.
+bug crossedAnswers Answered $tunnel 's/(\trunning map\[uint64\]context\.CancelFunc\n)/$1\tlatest  uint64\n/; s/(\tt\.running\[id\] = cancel\n)/$1\tt.latest = id\n/; s/return t\.sendLocked\(id, (&inspectv1\.FromNode\{Answer: &inspectv1\.FromNode_Watch)/t.mu.Lock()\n\t\t\t\tlatest := t.latest\n\t\t\t\tt.mu.Unlock()\n\t\t\t\treturn t.sendLocked(latest, $1/'
+# A cancel ends no request.
+bug cancelIgnored Cancelled $tunnel 's/\t\tif running \{\n\t\t\tcancel\(\)\n\t\t\}\n//'
+# The waits before connecting again are drawn in whole seconds, so nodes
+# whose streams ended together connect again together.
+bug lockstepReconnect - $tunnel 's/\t\twait := jitter\(ceiling\)\n/\t\twait := jitter(ceiling\/time.Second) * time.Second\n/'
 
 [ "$mode" != list ] || exit 0
 bugs=${BUGS:-}

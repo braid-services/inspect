@@ -41,9 +41,11 @@ type Option func(*Inspector)
 // event.
 func AllowActions() Option { return func(in *Inspector) { in.actions = true } }
 
-// WithCaller names who asked for an action, from the ctx of its request:
-// what the application's interceptors verified, such as an mTLS name or a
-// token's subject. Without it, the caller is the gRPC peer's address.
+// WithCaller names who asked for an action on the Inspector's port, from
+// the ctx of its request: what the application's interceptors verified,
+// such as an mTLS name or a token's subject. Without it, the caller is the
+// gRPC peer's address. On a console's stream (ConnectTo), the caller is
+// the one the console names, or the console's target if it names none.
 func WithCaller(f func(context.Context) string) Option {
 	return func(in *Inspector) {
 		if f != nil {
@@ -93,8 +95,9 @@ func MaxInspects(n int) Option {
 }
 
 // Inspector serves braid.inspect.v1.Inspector for one node. Its Hooks go in
-// the node's Config, and Register serves it once the node exists. Its
-// methods are the RPCs, which may be called only after Register.
+// the node's Config, and once the node exists, Register serves it on a
+// port, or ConnectTo on a console's stream, or both. Its methods are the
+// RPCs, which may be called only after one of those.
 type Inspector struct {
 	inspectv1.UnimplementedInspectorServer
 	node     atomic.Pointer[proc.Node]
@@ -110,7 +113,7 @@ type Inspector struct {
 }
 
 // New returns an Inspector, to give its Hooks to a node's Config and then
-// Register it for the node.
+// Register it, or connect it to a console, for the node.
 func New(opts ...Option) *Inspector {
 	in := &Inspector{
 		caller:      peerAddr,
@@ -145,13 +148,19 @@ func (in *Inspector) Hooks() proc.Hooks {
 // serves one node: Register panics given none, or another than it was
 // given before.
 func (in *Inspector) Register(r grpc.ServiceRegistrar, node *proc.Node) {
+	in.bind(node)
+	inspectv1.RegisterInspectorServer(r, in)
+}
+
+// bind makes node the one in serves: it panics given none, or another
+// than it was given before.
+func (in *Inspector) bind(node *proc.Node) {
 	if node == nil {
-		panic("inspect: Register needs a node")
+		panic("inspect: an Inspector needs a node")
 	}
 	if !in.node.CompareAndSwap(nil, node) && in.node.Load() != node {
 		panic("inspect: an Inspector serves one node")
 	}
-	inspectv1.RegisterInspectorServer(r, in)
 }
 
 // server says what the Inspector serves.

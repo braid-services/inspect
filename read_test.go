@@ -368,7 +368,7 @@ func TestRegisterServesOneNode(t *testing.T) {
 		in := inspect.New()
 		in.Register(grpc.NewServer(), c.Node("a"))
 		in.Register(grpc.NewServer(), c.Node("a")) // the same node again
-		for node, want := range map[*proc.Node]string{c.Node("b"): "inspect: an Inspector serves one node", nil: "inspect: Register needs a node"} {
+		for node, want := range map[*proc.Node]string{c.Node("b"): "inspect: an Inspector serves one node", nil: "inspect: an Inspector needs a node"} {
 			func() {
 				defer func() {
 					if r := recover(); r != want {

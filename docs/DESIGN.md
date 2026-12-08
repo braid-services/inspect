@@ -33,9 +33,63 @@ Inspector's address in its membership metadata, under `MetadataKey`, and
 `GetNode` lists every member with its metadata. inspect does no
 discovery of its own, and proc's `Member` needs no address.
 
-A console outside the cluster's network cannot dial in. In v0.2.0 each
-node will connect out to it and serve its own Inspector over that
-connection, still for itself alone.
+A console outside the cluster's network cannot dial in: each node
+connects out to it instead, still for itself alone.
+
+## A console the node connects to
+
+A hosted console cannot dial into a customer's network, and gRPC serves
+no requests on a connection its client opened. So each node opens a
+stream to the console, `Console.Connect`, with `ConnectTo`, and serves
+its Inspector on it in a protocol of its own: the console sends
+requests, each with an ID, and the node answers each with frames of that
+ID (I15). The requests and answers are the Inspector's own messages,
+which carry everything in their fields and nothing in gRPC metadata, so
+they travel in the frames unchanged, and the node runs each with the
+methods its port runs, within the same limits and `AllowActions`. Each
+node connects for itself alone: a console reaches many nodes over many
+streams, never through one.
+
+- **One last frame for each request** (I16). A request ends with its
+  answer, or with an End, a gRPC status; a watch sends its responses,
+  then its End. Its ID is free from that last frame on, so the node
+  holds its send lock from taking the request out of those running
+  until its last frame is sent: a request of the same ID that it takes
+  after cannot send first. A request with a running request's ID would
+  make the frames ambiguous, so the node ends the stream on it, unless
+  the node has stopped, when it reads requests only to drop them. A
+  cancel ends a running request, which still sends its last frame: once
+  the node has taken the cancel, a watch sends no other first but the one
+  it may be sending, however far behind the node's events it is, where on
+  the port a cancelled watch ends as its stream does.
+- **Bounded** (I17). A stream runs 64 requests at once and refuses more:
+  each runs on a goroutine of its own, and no gRPC server limits them.
+  Watches and inspect calls count against the Inspector's caps, which
+  its port shares. A frame over 4 MiB, what a gRPC server takes by
+  default, would end the whole stream, so the node sends
+  ResourceExhausted in its place. The node sends a refusal from the loop
+  that reads the stream, not from a goroutine of its own: a console that
+  does not read what it is sent then stops the node reading, where
+  goroutines would pile up, each holding a refusal it cannot send.
+- **Ending with the node** (I18). A node that stops runs no more
+  requests: it ends those it runs, each watch after its last event (I07),
+  then closes its side of the stream, which gRPC does after the frames it
+  holds, where cancelling the stream would lose them. The console then
+  ends the stream; if it has not ended 10s after the node stopped, the
+  node ends it, whatever its requests are doing, such as one stuck
+  sending to a console that reads nothing. A node that stops while it
+  dials ends the dial, and one that has stopped opens no stream.
+- **Connecting again** (I19). A node whose stream ends connects again
+  after a wait drawn at random below a ceiling: 2s, doubling with each
+  stream that ends up to 2 minutes, and 2s again after one that lasted 2
+  minutes. Nodes whose console restarted come back spread over the
+  first ceiling, not all at once. A keepalive ping each idle minute
+  finds a connection that died.
+- **Who acts.** The console authenticates its users, and the node the
+  console, by the credentials of its connection. An action is logged
+  under the caller the console names, or the console's target if it
+  names none: the node takes the console's word, as on its port it takes
+  its interceptors'.
 
 ## Events: hooks into one ring
 
@@ -147,3 +201,17 @@ next releases:
   actor's `child.<name>`.
 - **Values are as Go prints them:** counts in decimal, PIDs as
   `PID.String()`, durations as `time.Duration.String()`.
+
+## Later
+
+Each comes with the need, or the module, that brings it:
+
+- Rules for actions by target and message type, past `AllowActions`'s
+  all or nothing.
+- Each process's inspect map in `ListProcesses`, where a client now asks
+  `GetProcess` for each; link totals by member metadata, if a node's
+  links grow too many to send.
+- `Query` and log levels, once a module answers queries; names, once a
+  module implements `proc.Names`.
+- In leader, for a console's view of an election: its map with the vote,
+  the voters and the quorum.

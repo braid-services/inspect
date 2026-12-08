@@ -6,8 +6,8 @@ says where the code keeps the promise, the invariants of
 it **Builds on**, and which tests fail when it does not: every test named
 under **Guards** failed when the invariant was broken on purpose (the edit
 is under **Broken on purpose**), and says so in the line above its func
-(`// Guards I07.`). **FuzzWatch** names the promise its checker reports
-broken, `"Name: how"`. `scripts/invariants.sh` fails CI when no test
+(`// Guards I07.`). **FuzzWatch** and **FuzzTunnel** name the promise
+their checker reports broken, `"Name: how"`. `scripts/invariants.sh` fails CI when no test
 guards an invariant, a guard names none, two sections share an ID, or a
 section's **Guards** item differs from the tests marked for it.
 
@@ -18,8 +18,10 @@ The breaks were made on 2026-12-08, each run with `go test -race` over the
 package and undone. A break named in `scripts/bugs.sh` is put back by it,
 which runs the package's tests once: a test that hangs ends the run in
 synctest's deadlock panic, so the tests named are those that failed up to
-it. Those of the ring and Watch, FuzzWatch must find too
-(`scripts/bugs.sh fuzz`).
+it. Those of the ring and Watch, FuzzWatch must find too, and those of the
+stream FuzzTunnel (`scripts/bugs.sh fuzz`). The breaks of I15 to I19, and
+the tests of a console's stream under the others, were run a test at a
+time, each with a 2-minute timeout.
 
 - [I01](#i01-a-watch-sends-each-event-once-in-order): A watch sends each event once, in order
 - [I02](#i02-a-watch-skips-no-event-it-does-not-say-it-skips): A watch skips no event it does not say it skips
@@ -35,6 +37,11 @@ it. Those of the ring and Watch, FuzzWatch must find too
 - [I12](#i12-what-a-client-asks-is-bounded): What a client asks is bounded
 - [I13](#i13-an-actions-error-says-what-happened): An action's error says what happened
 - [I14](#i14-text-on-the-wire-is-valid-utf-8): Text on the wire is valid UTF-8
+- [I15](#i15-a-node-serves-a-console-on-a-stream-it-opens-for-itself-alone): A node serves a console on a stream it opens, for itself alone
+- [I16](#i16-each-request-has-one-last-frame-of-its-id): Each request has one last frame of its ID
+- [I17](#i17-what-a-consoles-stream-costs-is-bounded): What a console's stream costs is bounded
+- [I18](#i18-a-node-that-stops-ends-its-requests-then-its-side-of-the-stream): A node that stops ends its requests, then its side of the stream
+- [I19](#i19-a-node-connects-again-after-a-randomized-wait-until-told-to-stop): A node connects again after a randomized wait, until told to stop
 
 ## I01 A watch sends each event once, in order
 
@@ -44,10 +51,12 @@ most once, from the one after the client's position.
 - **Enforced by:** the ring numbers each event under its lock as it adds
   it (`ring.add`); `Watch` keeps the last sequence it has seen and asks
   the ring only for what comes after it (`ring.after`)
-- **Guards:** TestWatchFrom, TestWatchResumesWithoutGap, FuzzWatch
+- **Guards:** TestConsoleWatchResumesAcrossReconnect, TestWatchFrom,
+  TestWatchResumesWithoutGap, FuzzWatch
 - **FuzzWatch:** InOrder
 - **Broken on purpose:** `cursorOffByOne`, a watch from a position sending
-  the event at it again: TestWatchFrom, TestWatchResumesWithoutGap;
+  the event at it again: TestConsoleWatchResumesAcrossReconnect,
+  TestWatchFrom, TestWatchResumesWithoutGap;
   FuzzWatch (InOrder, or GapHonest when the event at the position is no
   longer held and the watch says it skipped it).
 
@@ -140,9 +149,10 @@ all the node's, the exits of the processes it stopped included.
 Inspector made without `AllowActions`.
 
 - **Enforced by:** `Inspector.target`, which every action calls first
-- **Guards:** TestActionsAllowedPerNode, TestActionsNotAllowed
+- **Guards:** TestActionsAllowedPerNode, TestActionsNotAllowed,
+  TestConsoleActionsAllowedPerNode
 - **Broken on purpose:** `actionsByDefault`: TestActionsAllowedPerNode,
-  TestActionsNotAllowed.
+  TestActionsNotAllowed, TestConsoleActionsAllowedPerNode.
 
 ## I09 Each action is logged on its node, and is an event
 
@@ -151,10 +161,11 @@ that runs it, with its caller, target, message type, reason and result,
 and is an `Action` event with the same.
 
 - **Enforced by:** `Inspector.act`, which runs every action
-- **Guards:** TestActionsAllowedPerNode, TestActionsAudited
+- **Guards:** TestActionsAllowedPerNode, TestActionsAudited,
+  TestConsoleActionsAllowedPerNode
 - **Broken on purpose:** `actionUnrecorded`, no event: and
   `actionUnlogged`, no log line: each failed TestActionsAllowedPerNode,
-  TestActionsAudited.
+  TestActionsAudited, TestConsoleActionsAllowedPerNode.
 
 ## I10 A process of another node is refused, not forwarded
 
@@ -217,9 +228,143 @@ replaced, so no event or answer fails to encode.
 
 - **Enforced by:** `text`, `textMap` and `clip`, wherever text that proc
   does not keep valid goes into a message
-- **Guards:** TestErrText, TestTextMap, TestWatchEvents
+- **Guards:** TestConsoleRequestsEnd, TestErrText, TestTextMap,
+  TestWatchEvents
 - **Broken on purpose:** `rawText`, `text` passing its string as it is:
-  TestErrText, TestTextMap, TestWatchEvents.
+  TestConsoleRequestsEnd, TestErrText, TestTextMap, TestWatchEvents.
+
+## I15 A node serves a console on a stream it opens, for itself alone
+
+A node connected to a console by `ConnectTo` opens the stream itself,
+sends first its `Hello`, naming itself, its cluster and what it serves,
+and serves on the stream its own Inspector alone: the requests of its
+port, within the same limits and `AllowActions`, each action logged under
+the caller the console names, or the console's target if it names none.
+
+- **Enforced by:** `serve`, which sends the Hello before it reads;
+  `take` and `handler`, which run each request with the Inspector's own
+  methods, the caller the console names in its context (`callerOf`)
+- **Guards:** TestConsoleActionsAllowedPerNode, TestConsoleReadsEachNode,
+  TestConsoleWatchResumesAcrossReconnect, TestTunnelHelloNotTaken,
+  FuzzTunnel
+- **FuzzTunnel:** Hello
+- **Broken on purpose:** `helloMissing`, no Hello sent:
+  TestConsoleActionsAllowedPerNode, TestConsoleReadsEachNode,
+  TestConsoleWatchResumesAcrossReconnect, TestTunnelHelloNotTaken in
+  synctest's deadlock panic, and seven other tests of the stream;
+  FuzzTunnel (Hello). `callerIgnored`, the caller the console names
+  ignored: TestConsoleActionsAllowedPerNode.
+
+## I16 Each request has one last frame of its ID
+
+Each frame the node sends for a request has the request's ID. Each
+request it takes has one last frame, its answer or an End, after which
+the node sends no other of that ID for it, unless the stream ends first.
+A cancel ends the request it names, which still sends its last frame:
+once the node has taken the cancel, a watch sends no other first but the
+one it may be sending, however far behind the node's events it is.
+A request with the ID of one running ends the stream, InvalidArgument,
+unless the node has stopped (I18).
+
+- **Enforced by:** `take`, which keeps the requests running by ID;
+  `finish`, which takes an ID out of those running and sends its last
+  frame under the send lock, so that no request of that ID taken after
+  sends first; `handler`, whose watch sends with its own ID, and, holding
+  the send lock, nothing once its request is cancelled
+- **Guards:** TestConsoleDuplicateIDEndsStream, TestConsoleRequestsCapped,
+  TestConsoleRequestsEnd, TestTunnelCancelStopsWatch, FuzzTunnel
+- **FuzzTunnel:** Answered, Ended, Cancelled, Duplicate
+- **Broken on purpose:** `crossedAnswers`, a watch's frames sent with the
+  ID of the request taken last: FuzzTunnel (Answered). `cancelIgnored`:
+  TestConsoleRequestsEnd, TestConsoleRequestsCapped,
+  TestTunnelCancelStopsWatch; FuzzTunnel (Cancelled). `duplicateTaken`, a request with a running request's ID
+  run: TestConsoleDuplicateIDEndsStream; FuzzTunnel, in a nil dereference
+  as the second of the two ends. `cancelUnchecked`, a watch's send blind
+  to its cancel: TestTunnelCancelStopsWatch.
+
+## I17 What a console's stream costs is bounded
+
+A stream runs at most 64 requests at once, one more being
+ResourceExhausted; its watches and inspect calls count against the
+Inspector's `MaxWatches` and `MaxInspects`, and are released as they end.
+No frame the node sends is over 4 MiB, and one of 4 MiB goes as it is:
+an answer over it is ResourceExhausted in its place, and a watch ends
+so.
+
+- **Enforced by:** `take`'s count of the requests running; the Inspector's
+  semaphores, which its methods take on either transport; `sendLocked`'s
+  size check
+- **Builds on:** I12
+- **Guards:** TestConsoleFramesTooLarge, TestConsoleRequestsCapped,
+  TestTunnelFrameLimit, FuzzTunnel
+- **FuzzTunnel:** Bounded, Released
+- **Broken on purpose:** `uncappedRequests`: TestConsoleRequestsCapped;
+  FuzzTunnel (Bounded). `framesUnchecked`, no size check:
+  TestConsoleFramesTooLarge. `frameBoundary`, a frame of 4 MiB refused:
+  TestTunnelFrameLimit.
+
+## I18 A node that stops ends its requests, then its side of the stream
+
+Once its node has stopped, a node runs no request it reads, whatever its
+ID. It ends each it runs, a watch after its last event, sends the last
+frame of each, then closes its side of the stream, and sends nothing
+more. If the stream has not ended 10s after the node stopped, the node
+ends it, whatever its requests are doing.
+
+- **Enforced by:** `take`, which drops a request read once the node has
+  stopped before it judges a running ID a duplicate, a cancel still
+  ending the request it names; `serve`'s drain, which waits for the
+  requests running and the refusals being sent, past a barrier on the
+  lock `take` counts them under, then closes its side under the send
+  lock, which gRPC does after the frames it holds, its timer started as
+  the node stopped
+- **Builds on:** I07; proc's I40 (Stopped closes once the first Stop has
+  returned)
+- **Guards:** TestConsoleStreamEndsWithNode, TestTunnelEndsOnceNodeStopped,
+  TestTunnelOnceNodeStopped, FuzzTunnel
+- **FuzzTunnel:** Closed
+- **Broken on purpose:** `closeEarly`, the side closed before the
+  requests end: TestConsoleStreamEndsWithNode, and
+  TestTunnelEndsOnceNodeStopped and TestTunnelOnceNodeStopped, which
+  hang; FuzzTunnel (Closed or Ended) in most runs, as the close and the
+  watch's last frame race. `takenOnceStopped`, `take`'s check of the
+  stop removed, so a request read once the node has stopped runs:
+  TestTunnelOnceNodeStopped, which hangs; FuzzTunnel (Closed).
+  `closedRunning`, the side closed as the stream opens: FuzzTunnel
+  (Closed), and every other test of the stream but three.
+  `neverClosed`, the side left open: TestConnectToReturns,
+  TestTunnelOnceNodeStopped; FuzzTunnel (Closed). `cancelInsteadOfClose`,
+  the stream cancelled where its side is closed, which loses the frames
+  gRPC holds: TestTunnelOnceNodeStopped. I07's `outlivesNode`:
+  TestConsoleStreamEndsWithNode, TestTunnelOnceNodeStopped; FuzzTunnel
+  (Closed). `deadlineAfterClose`, the 10s counted from the close, which
+  a request stuck sending never lets come: TestTunnelEndsOnceNodeStopped.
+  `duplicateWhileClosing`, the ID looked at before the stop:
+  TestTunnelOnceNodeStopped.
+
+## I19 A node connects again after a randomized wait, until told to stop
+
+Whenever its stream ends while its ctx is live and its node runs,
+`ConnectTo` connects again after a wait drawn at random below a ceiling:
+2s, doubled after each stream up to 2 minutes, and 2s again after a
+stream that lasted 2 minutes. It returns nil once its ctx is done or its
+node has stopped, whether waiting, dialing or connected, and logs no
+failure for a stream it ends so. A node that has stopped opens no
+stream.
+
+- **Enforced by:** `ConnectTo`'s loop and `jitter`; `connect`, which
+  dials for no node that has stopped, and whose dial the node's stop
+  ends
+- **Guards:** TestConnectToReturns, TestNodesReconnectSpreadOut,
+  TestReconnectBackoff
+- **Broken on purpose:** `lockstepReconnect`, waits drawn in whole
+  seconds, so nodes come back together: TestNodesReconnectSpreadOut,
+  TestReconnectBackoff. `backoffFlat`, the ceiling never doubled: and
+  `backoffNotReset`, never reset: and `resetBoundary`, not reset after a
+  stream of 2 minutes exactly: each failed TestReconnectBackoff.
+  `waitPastStop`, the wait blind to the node stopping: and
+  `dialPastStop`, the dial blind to it: and `stoppedNodeDials`, a
+  stopped node dialing: each failed TestConnectToReturns.
 
 ## What this map leaves open
 
@@ -229,3 +374,11 @@ replaced, so no event or answer fails to encode.
   happen at will, and the stress run may.
 - `ListProcesses` takes proc's snapshot of every process, whatever its
   page holds: the page bounds the answer, not the work.
+- The drain's barrier on `take`'s lock, before it waits for the requests
+  running, and the watch's look at its cancel once it holds the send
+  lock, each matter only when a goroutine waits on a mutex at one moment:
+  synctest does not hold one there, and no test makes it wait.
+- FuzzTunnel's stream keeps every frame sent before its end, where
+  gRPC's may lose those it holds when the stream is cancelled: only
+  TestTunnelOnceNodeStopped tells a node that closes its side from one
+  that cancels the stream.

@@ -17,6 +17,10 @@
 //	// ...
 //	in.Register(inspectServer, node)
 //
+// For a console its network does not let in, the node connects out
+// instead, with ConnectTo, and serves the same on a stream it opens,
+// connecting again after a randomized backoff whenever the stream ends.
+//
 // Watch follows the node's events from a client's position, and says when
 // it skips any the node no longer holds. Send, Call and Exit are refused
 // unless AllowActions allows them, and each is logged on the node with its

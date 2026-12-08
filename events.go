@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	"context"
 	"slices"
 	"sync"
 
@@ -127,6 +128,11 @@ func (in *Inspector) position(n *proc.Node) *inspectv1.Position {
 // of any it skips, until the client cancels or the node has stopped, after
 // the last of its events (proc's I40).
 func (in *Inspector) Watch(req *inspectv1.WatchRequest, stream grpc.ServerStreamingServer[inspectv1.WatchResponse]) error {
+	return in.watch(stream.Context(), req, stream.Send)
+}
+
+// watch is Watch, sending each response with send until ctx is done.
+func (in *Inspector) watch(ctx context.Context, req *inspectv1.WatchRequest, send func(*inspectv1.WatchResponse) error) error {
 	select {
 	case in.watches <- struct{}{}:
 		defer func() { <-in.watches }()
@@ -146,14 +152,13 @@ func (in *Inspector) Watch(req *inspectv1.WatchRequest, stream grpc.ServerStream
 			pos = from.GetSequence()
 		}
 	}
-	ctx := stream.Context()
 	stopped := false
 	for {
 		evs, oldest, grown := in.events.after(pos, watchBatch)
 		if gap || pos+1 < oldest {
 			pos, gap = max(pos, oldest-1), false
 			next := &inspectv1.Position{Incarnation: inc, Sequence: pos + 1}
-			if err := stream.Send(&inspectv1.WatchResponse{Kind: &inspectv1.WatchResponse_Gap{Gap: &inspectv1.Gap{Next: next}}}); err != nil {
+			if err := send(&inspectv1.WatchResponse{Kind: &inspectv1.WatchResponse_Gap{Gap: &inspectv1.Gap{Next: next}}}); err != nil {
 				return err
 			}
 		}
@@ -162,7 +167,7 @@ func (in *Inspector) Watch(req *inspectv1.WatchRequest, stream grpc.ServerStream
 			if len(req.GetKinds()) > 0 && !slices.Contains(req.GetKinds(), e.kind) {
 				continue
 			}
-			if err := stream.Send(&inspectv1.WatchResponse{Kind: &inspectv1.WatchResponse_Event{Event: e.ev}}); err != nil {
+			if err := send(&inspectv1.WatchResponse{Kind: &inspectv1.WatchResponse_Event{Event: e.ev}}); err != nil {
 				return err
 			}
 		}

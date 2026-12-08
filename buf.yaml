@@ -14,6 +14,12 @@ lint:
     - SERVICE_SUFFIX
   ignore:
     - third_party
+  ignore_only:
+    # The tunnel's frames are named for where they go, as proc's are.
+    RPC_REQUEST_STANDARD_NAME:
+      - proto/braid/inspect/v1/console.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - proto/braid/inspect/v1/console.proto
 breaking:
   use:
     - FILE

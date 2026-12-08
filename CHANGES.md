@@ -3,6 +3,35 @@
 Each release says what broke and how to move, what was added, and what was
 fixed.
 
+## v0.2.0 (2026-12-08)
+
+The connector: a node connects out to a console that its network does
+not let in, and serves its Inspector on that stream. Nothing breaks: a
+node that does not call `ConnectTo` serves as with v0.1.0. It requires
+proc v0.2.0.
+
+```sh
+go get braid.services/inspect@v0.2.0
+```
+
+### Added
+
+- `ConnectTo(ctx, node, Console)`. The node opens a stream to the
+  console, `braid.inspect.v1.Console.Connect`, sends a `Hello` naming
+  itself, its cluster and what it serves, and answers the requests the
+  console sends, each with an ID, with the same RPCs, limits and
+  `AllowActions` as on its port. An action is logged under the caller
+  the console names. When the stream ends, the node connects again after
+  a wait drawn at random below a ceiling, 2s at first and doubling up to
+  2 minutes. `ConnectTo` returns once its ctx is done or the node has
+  stopped.
+- `Console`: the console's target, the cluster the node says it is of,
+  and the dial options, its credentials among them.
+- The wire: [console.proto](proto/braid/inspect/v1/console.proto), the
+  `Console` service and its frames, `ToNode` and `FromNode`. A stream
+  runs 64 requests at once and sends no frame over 4 MiB; a node that
+  stops ends its requests, then closes its side of the stream.
+
 ## v0.1.0 (2026-12-08)
 
 The first release of `braid.services/inspect`: the Inspector of

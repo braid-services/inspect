@@ -1,0 +1,86 @@
+// The tunnel: how a node serves its Inspector to a console it connects
+// out to, for a console its network does not let in.
+syntax = "proto3";
+
+package braid.inspect.v1;
+
+import "braid/inspect/v1/inspect.proto";
+
+option go_package = "braid.services/inspect/proto/braid/inspect/v1;inspectv1";
+
+// Console is served by a console, and a node opens Connect to it. On that
+// stream the console sends the node the Inspector's requests, each with an
+// ID, and the node answers each with frames of that ID: a request's answer,
+// or a watch's responses then its End. The node sends a Hello first, and
+// then nothing it is not asked for. The node answers for itself alone, as
+// an Inspector does, within the same limits; an action is refused unless
+// the node allows actions, and is logged under the caller the console
+// names. A node that stops runs no more requests: it ends those it runs,
+// then closes its side of the stream; the console then ends the stream,
+// or the node does once 10s have passed since it stopped.
+service Console {
+  rpc Connect(stream FromNode) returns (stream ToNode);
+}
+
+// ToNode is a request from the console, or a request's cancel.
+message ToNode {
+  // The request's ID, which the console uses again only after the
+  // request's last frame. The node ends the stream on a request whose ID
+  // one still running has, unless the node has stopped, when it drops
+  // each request it reads.
+  uint64 id = 1;
+  // Who the console acts for: the caller an action is logged with. Empty
+  // is the console's target, as the node dialed it.
+  string caller = 2;
+  oneof request {
+    GetNodeRequest get_node = 3;
+    ListProcessesRequest list_processes = 4;
+    GetProcessRequest get_process = 5;
+    SendRequest send = 6;
+    CallRequest call = 7;
+    ExitRequest exit = 8;
+    WatchRequest watch = 9;
+    // Ends the running request of this ID, which then sends its last
+    // frame: once the node has taken the cancel, no other first but the
+    // one it may be sending. One of no running request is ignored.
+    Cancel cancel = 10;
+  }
+}
+
+message Cancel {}
+
+// FromNode is the node's Hello, or a frame of a request: its answer, a
+// watch's response, or its End. Each request has one last frame, its
+// answer or its End, unless the stream ends first, which ends it too.
+message FromNode {
+  // The request's ID; 0 for the Hello, which is the first frame, and
+  // which a request of ID 0 may have too.
+  uint64 id = 1;
+  oneof answer {
+    Hello hello = 2;
+    GetNodeResponse get_node = 3;
+    ListProcessesResponse list_processes = 4;
+    GetProcessResponse get_process = 5;
+    SendResponse send = 6;
+    CallResponse call = 7;
+    ExitResponse exit = 8;
+    WatchResponse watch = 9;
+    End end = 10;
+  }
+}
+
+// Hello names the node, the cluster it says it is of, and what it serves.
+message Hello {
+  NodeID node = 1;
+  string cluster = 2;
+  Server server = 3;
+}
+
+// End is how a request ended, as the Inspector's RPC would have: a gRPC
+// status code and its message. A watch ends with one; any request that
+// fails ends with one; one the node does not know is Unimplemented; one
+// over the requests a stream may run at once (64) is ResourceExhausted.
+message End {
+  uint32 code = 1;
+  string message = 2;
+}

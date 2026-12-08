@@ -11,5 +11,7 @@
 # select case, but it empties a whole branch, those included. gremlins'
 # equivalent mutants are marked on their line instead: //nomutant:<type>
 # <reason>.
-09e65799f96497e2  events.go Watch: a filtered event ends the batch instead of being skipped: pos has passed it, and the next batch begins after it
+cbec6926c3f86a1d  events.go Watch: a filtered event ends the batch instead of being skipped: pos has passed it, and the next batch begins after it
 3918f03243f7c82c  server.go ListProcesses: the loop goes on past a full page, setting More again and adding nothing
+a6fa544ebf3a5510  tunnel.go serve: the send lock kept once the node's side is closed: nothing sends after it, as requests read since are dropped, and those taken and the refusals have ended
+b9ec5d3ebde76341  tunnel.go connect: the dial's goroutine not waited for: once the dial returns it chooses at once between the node's stop and the open stream, as it does waited for; waiting settles that choice before serve, which a stop in the same instant ends either way

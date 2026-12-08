@@ -1,0 +1,232 @@
+package inspect
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/wrapperspb"
+
+	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
+	"braid.services/proc"
+)
+
+// served starts a node with in's hooks, stopped as the test ends, and
+// serves its tunnel on a consoleStream: serve's result comes on done.
+func served(t *testing.T, in *Inspector) (n *proc.Node, s *consoleStream, done chan error) {
+	t.Helper()
+	n, err := proc.NewNode(proc.Config{Admit: proc.AdmitAll, Name: "a", Resolver: proc.StaticResolver{}, Hooks: []proc.Hooks{in.Hooks()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.bind(n)
+	if err := n.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.Stop(context.Background()) })
+	ctx, cancel := context.WithCancelCause(t.Context())
+	s = &consoleStream{ctx: ctx, push: make(chan *inspectv1.ToNode), release: make(chan struct{})}
+	done = make(chan error, 1)
+	go func() { done <- in.serve(ctx, cancel, n, s, Console{Target: "console"}) }()
+	synctest.Wait()
+	return n, s, done
+}
+
+// A stream that does not take the Hello ends before any request, with the
+// status it ended with, where gRPC's Send says only io.EOF.
+// Guards I15.
+func TestTunnelHelloNotTaken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New(WithLogger(slog.New(slog.DiscardHandler)))
+		n, err := proc.NewNode(proc.Config{Admit: proc.AdmitAll, Name: "a", Resolver: proc.StaticResolver{}, Hooks: []proc.Hooks{in.Hooks()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		s := &consoleStream{ctx: ctx, closed: true}
+		err = in.serve(ctx, cancel, n, s, Console{})
+		if log := s.entries(); err == nil || len(log) != 1 || log[0].sent.GetHello() == nil { // the Hello alone, refused
+			t.Fatalf("%v, %v", err, s.entries())
+		}
+		denied := status.Error(codes.Unauthenticated, "no token")
+		held := []*inspectv1.ToNode{{Id: 1, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}}}
+		if err := in.serve(ctx, cancel, n, &endedStream{held: held, err: denied}, Console{}); err != denied {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+// A node that stops runs no request it reads from then on, whatever its
+// ID: it ends those it runs, then closes its side, and ends the stream
+// itself if it has not ended closeWait after the node stopped.
+// Guards I18.
+func TestTunnelOnceNodeStopped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New(WithLogger(slog.New(slog.DiscardHandler)))
+		n, s, done := served(t, in)
+		if _, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error { _, err := p.Receive(); return err }); err != nil {
+			t.Fatal(err)
+		}
+		s.holding.Store(true)
+		push := func(f *inspectv1.ToNode) {
+			s.push <- f
+			synctest.Wait()
+		}
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_Watch{Watch: &inspectv1.WatchRequest{From: &inspectv1.Position{Incarnation: n.ID().Incarnation}}}})
+		if err := n.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait() // the watch sends its first event, held
+		push(&inspectv1.ToNode{Id: 2, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}})
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}}) // the watch's ID
+		s.holding.Store(false)
+		close(s.release)
+		synctest.Wait()
+
+		var got []string
+		for _, e := range s.entries() {
+			switch {
+			case closing(e):
+				got = append(got, "closed")
+			case e.sent.GetWatch() != nil:
+				got = append(got, fmt.Sprintf("#%d", e.sent.GetWatch().GetEvent().GetSequence()))
+			case e.sent.GetEnd() != nil:
+				got = append(got, codes.Code(e.sent.GetEnd().GetCode()).String())
+			case e.sent != nil && e.sent.GetHello() == nil:
+				got = append(got, "answer to 2")
+			}
+		}
+		if want := []string{"#1", "#2", "Unavailable", "closed"}; !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("ended before closeWait: %v", err)
+		default:
+		}
+		time.Sleep(closeWait)
+		synctest.Wait()
+		if err := <-done; err != errNodeStopped {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+// endedStream is a stream that ended with err before the Hello: gRPC's
+// Send says io.EOF, and Recv the status, after the frames held.
+type endedStream struct {
+	held []*inspectv1.ToNode
+	err  error
+}
+
+func (*endedStream) Send(*inspectv1.FromNode) error { return io.EOF }
+func (*endedStream) CloseSend() error               { return nil }
+func (s *endedStream) Recv() (*inspectv1.ToNode, error) {
+	if len(s.held) > 0 {
+		f := s.held[0]
+		s.held = s.held[1:]
+		return f, nil
+	}
+	return nil, s.err
+}
+
+// A node that stops ends its stream closeWait later, though a request is
+// stuck sending to a console that reads nothing.
+// Guards I18.
+func TestTunnelEndsOnceNodeStopped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New(WithLogger(slog.New(slog.DiscardHandler)))
+		n, s, done := served(t, in)
+		if _, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error { _, err := p.Receive(); return err }); err != nil {
+			t.Fatal(err)
+		}
+		s.holding.Store(true) // and never released
+		s.push <- &inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_Watch{Watch: &inspectv1.WatchRequest{From: &inspectv1.Position{Incarnation: n.ID().Incarnation}}}}
+		synctest.Wait()
+		if err := n.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(closeWait)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if err != errNodeStopped {
+				t.Fatalf("%v", err)
+			}
+		default:
+			t.Fatal("the stream goes on")
+		}
+	})
+}
+
+// A cancelled watch sends no frame more than the one it was sending,
+// however far behind the node's events it is, then its End.
+// Guards I16.
+func TestTunnelCancelStopsWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New(WithLogger(slog.New(slog.DiscardHandler)))
+		n, s, _ := served(t, in)
+		for range 100 {
+			if _, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error { _, err := p.Receive(); return err }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.holding.Store(true)
+		push := func(f *inspectv1.ToNode) {
+			s.push <- f
+			synctest.Wait()
+		}
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_Watch{Watch: &inspectv1.WatchRequest{From: &inspectv1.Position{Incarnation: n.ID().Incarnation}}}})
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_Cancel{Cancel: &inspectv1.Cancel{}}})
+		s.holding.Store(false)
+		close(s.release)
+		synctest.Wait()
+		var got []string
+		for _, e := range s.entries()[1:] { // after the Hello
+			switch {
+			case e.sent.GetWatch() != nil:
+				got = append(got, fmt.Sprintf("#%d", e.sent.GetWatch().GetEvent().GetSequence()))
+			case e.sent.GetEnd() != nil:
+				got = append(got, codes.Code(e.sent.GetEnd().GetCode()).String())
+			}
+		}
+		if want := []string{"#1", "Canceled"}; !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	})
+}
+
+// A frame of maxFrame bytes is sent as it is, and one a byte longer is
+// sent as ResourceExhausted, gRPC taking no message over maxFrame.
+// Guards I17.
+func TestTunnelFrameLimit(t *testing.T) {
+	s := &consoleStream{ctx: t.Context()}
+	tn := &tunnel{s: s}
+	frame := func(n int) *inspectv1.FromNode {
+		return &inspectv1.FromNode{Id: 7, Answer: &inspectv1.FromNode_End{End: &inspectv1.End{Message: strings.Repeat("x", n)}}}
+	}
+	n := maxFrame - (proto.Size(frame(maxFrame)) - maxFrame)
+	if proto.Size(frame(n)) != maxFrame || proto.Size(frame(n+1)) != maxFrame+1 {
+		t.Fatalf("frames of %d and %d bytes", proto.Size(frame(n)), proto.Size(frame(n+1)))
+	}
+	if err := tn.sendLocked(7, frame(n)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tn.sendLocked(7, frame(n+1)); err != nil {
+		t.Fatal(err)
+	}
+	log := s.entries()
+	if len(log) != 2 || len(log[0].sent.GetEnd().GetMessage()) != n || codes.Code(log[1].sent.GetEnd().GetCode()) != codes.ResourceExhausted || log[1].sent.GetId() != 7 {
+		t.Fatalf("sent %v", log)
+	}
+}

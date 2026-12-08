@@ -10,7 +10,8 @@ a gRPC service, `braid.inspect.v1.Inspector`, that each node serves for
 itself. It shows the node's processes, links, members and events and,
 where the node allows it, sends to, calls and stops its processes. A
 node answers only for itself and forwards nothing, so no node carries
-another's load.
+another's load. For a console its network does not let in, a node
+connects out and serves the same over that connection.
 
 ```sh
 go get braid.services/inspect
@@ -56,6 +57,44 @@ withdraw, err := cluster.Register(ctx, node.ID(), nodeAddr,
 
 A `Membership` that reports no metadata, such as proc's
 `StaticMembership`, leaves the addresses to the client's configuration.
+
+## Reaching a hosted console
+
+A console outside the cluster's network cannot dial in, so each node
+connects out to it and serves its own Inspector on that stream, with
+the same requests, limits and `AllowActions` as on its port:
+
+```go
+go func() {
+	err := in.ConnectTo(ctx, node, inspect.Console{
+		Target:  "console.example.com:443",
+		Cluster: "production",
+		DialOptions: []grpc.DialOption{
+			grpc.WithTransportCredentials(credentials.NewTLS(nil)),
+			grpc.WithPerRPCCredentials(token),
+		},
+	})
+	if err != nil { // the Console is invalid: no credentials, say
+		log.Print(err)
+	}
+}()
+```
+
+Each node connects for itself, never for another, and sends nothing but
+its `Hello` and the answers to what the console asks. When its stream
+ends, it connects again after a wait drawn at random below a ceiling,
+2s at first and doubling up to 2 minutes, so nodes whose console
+restarted come back at moments apart. `ConnectTo` returns once `ctx` is
+done or the node has stopped. gRPC dials through the proxy that
+`HTTPS_PROXY` names.
+
+A console is anything that serves `braid.inspect.v1.Console`
+([console.proto](proto/braid/inspect/v1/console.proto)): it sends
+requests, each with an ID, and the node answers each with frames of that
+ID. The node trusts the console's word for who acts: an action is logged
+under the caller the console names. The node pings an idle connection
+each minute, which a gRPC server takes once its
+`keepalive.EnforcementPolicy`'s `MinTime` is under a minute.
 
 ## What it answers
 
@@ -125,6 +164,11 @@ A client gets a refusal, never service at production traffic's expense:
   default and 10s at most; a call waits 30s at most.
 - `ListProcesses` snapshots every process of the node on each call,
   whatever its page holds.
+- A console's stream runs at most 64 requests at once; one more is
+  ResourceExhausted. Its watches and inspect calls count against the
+  same caps as the port's. No frame is over 4 MiB, the most a gRPC
+  server takes by default: a larger answer is ResourceExhausted in its
+  place.
 
 ## What is promised
 
@@ -139,8 +183,13 @@ this way.
   cancels them and stops the node, and checks each watch: events in
   order, none twice, none skipped without a gap, the kinds asked for, an
   end with the node.
+- A second fuzzer plays a console that sends any frames, with IDs that
+  repeat, cancels and bursts past the cap, while processes come and go
+  and the node stops, and checks that each request has frames of its own
+  ID and one last frame, that a cancel ends it, and that the stream
+  stays within its caps.
 - `scripts/bugs.sh` puts back bugs, each of which a test must catch, and
-  those of the ring and `Watch` the fuzzer too. They include bugs from
+  those of the ring, `Watch` and the stream a fuzzer too. They include bugs from
   the grpcproc code this was ported from.
 - Coverage is 100%, and mutation testing runs every week.
 
@@ -148,5 +197,6 @@ this way.
 
 - [pkg.go.dev/braid.services/inspect](https://pkg.go.dev/braid.services/inspect):
   the API.
-- [proto/braid/inspect/v1/inspect.proto](proto/braid/inspect/v1/inspect.proto):
-  the wire, each field with its contract.
+- [proto/braid/inspect/v1/inspect.proto](proto/braid/inspect/v1/inspect.proto)
+  and [console.proto](proto/braid/inspect/v1/console.proto): the wire,
+  each field with its contract.

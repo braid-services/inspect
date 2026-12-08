@@ -127,9 +127,9 @@ func TestExitReasons(t *testing.T) {
 	})
 }
 
-// answering answers a ping by its value: with a string, an error, an answer
-// that cannot be encoded, a nil of the answer's type, nil, no answer, or by
-// exiting.
+// answering answers a ping by its value: with a string, an error, one that
+// is not valid text, an answer that cannot be encoded, a nil of the
+// answer's type, nil, no answer, or by exiting.
 func answering(p *proc.Process[*wrapperspb.Int64Value]) error {
 	for {
 		m, err := p.Receive()
@@ -141,6 +141,8 @@ func answering(p *proc.Process[*wrapperspb.Int64Value]) error {
 			_ = m.Reply(wrapperspb.String("pong"), nil)
 		case 2:
 			_ = m.Reply(nil, errors.New("refused"))
+		case 3:
+			_ = m.Reply(nil, errors.New("\xff"))
 		case 4:
 			_ = m.Reply(wrapperspb.String("\xff"), nil)
 		case 6:

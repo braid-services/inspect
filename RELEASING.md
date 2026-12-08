@@ -4,9 +4,9 @@ One module, `braid.services/inspect`, released by a tag on main and its
 notes in [CHANGES.md](CHANGES.md), as proc, otel and pubsub are. No
 script: each step below is one command or one check.
 
-Before 1.0, a release that breaks the API or the wire (`braid.inspect.v1`)
-is a minor one (v0.N.0), and its notes say how to move; one that breaks
-neither is a patch (v0.N.M).
+Before 1.0, a release that breaks the API or the wire (`braid.inspect.v1`),
+or adds a service to the wire, is a minor one (v0.N.0), and its notes say
+how to move; one that does neither is a patch (v0.N.M).
 
 ## Before the tag
 
@@ -20,9 +20,9 @@ neither is a patch (v0.N.M).
 3. **The slow checks** pass on the commit to tag, each dispatched with
    `gh workflow run <file> --ref main`:
    - `nightly.yml`: the suite 25 times on 1, 2, 4 and 8 CPUs, FuzzWatch
-     for 45 minutes, and `scripts/bugs.sh fuzz`, in which the corpus,
-     replayed, or else the fuzzer within 45 minutes, finds each bug of the
-     script's list, each in a job of its own;
+     and FuzzTunnel for 45 minutes each, and `scripts/bugs.sh fuzz`, in
+     which the corpus, replayed, or else the fuzzer within 45 minutes,
+     finds each bug of the script's list, each in a job of its own;
    - `mutation.yml`: both mutation passes over the package, with no
      survivor unexplained.
 4. **The import path is served.** From a clean module outside the

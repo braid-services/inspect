@@ -128,7 +128,7 @@ func body(a *anypb.Any) (proto.Message, error) {
 // and how it ended, and returns how it failed as a status.
 func (in *Inspector) act(ctx context.Context, a *inspectv1.Action, run func() error) error {
 	err := run()
-	a.Caller, a.Error = clip(in.caller(ctx)), clip(errText(err))
+	a.Caller, a.Error = clip(in.callerOf(ctx)), clip(errText(err))
 	in.log.LogAttrs(ctx, slog.LevelInfo, "inspect: action",
 		slog.String("method", a.GetMethod()), slog.String("caller", a.GetCaller()),
 		slog.String("target", proc.PIDFromProto(a.GetTarget()).String()), slog.String("type", a.GetType()),
@@ -138,6 +138,15 @@ func (in *Inspector) act(ctx context.Context, a *inspectv1.Action, run func() er
 		return actionStatus(err)
 	}
 	return nil
+}
+
+// callerOf is who asked for an action: as the console names them, over a
+// console's stream, or else as WithCaller reads them.
+func (in *Inspector) callerOf(ctx context.Context) string {
+	if c, ok := ctx.Value(consoleCaller{}).(string); ok {
+		return c
+	}
+	return in.caller(ctx)
 }
 
 // clip is s as text, cut to maxText bytes.
