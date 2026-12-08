@@ -130,7 +130,6 @@ func TestActionsAllowedPerNode(t *testing.T) {
 		allow["b"] = true
 		c.Stop("b")
 		c.Restart("b")
-		synctest.Wait() // the client hears its old connection end, or its call may go on it
 		if err := exitB(); err != nil {
 			t.Fatal(err)
 		}
