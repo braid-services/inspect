@@ -112,7 +112,7 @@ func TestActionsAllowedPerNode(t *testing.T) {
 					opts = append(opts, inspect.AllowActions())
 				}
 				inspectors[name] = inspect.New(opts...)
-				cfg.Hooks = proc.JoinHooks(inspectors[name].Hooks(), cfg.Hooks)
+				cfg.Hooks = slices.Insert(cfg.Hooks, 0, inspectors[name].Hooks())
 			}),
 			proctest.WithServices(func(n *proc.Node, s *grpc.Server) { inspectors[n.ID().Name].Register(s, n) }),
 		}, "a", "b", "c")

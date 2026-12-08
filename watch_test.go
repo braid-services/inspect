@@ -25,7 +25,7 @@ import (
 func solo(t *testing.T, opts ...inspect.Option) (*proc.Node, *inspect.Inspector) {
 	t.Helper()
 	in := inspect.New(opts...)
-	n, err := proc.NewNode(proc.Config{Admit: proc.AdmitAll, Name: "solo", Resolver: proc.StaticResolver{}, Hooks: in.Hooks()})
+	n, err := proc.NewNode(proc.Config{Admit: proc.AdmitAll, Name: "solo", Resolver: proc.StaticResolver{}, Hooks: []proc.Hooks{in.Hooks()}})
 	if err != nil {
 		t.Fatal(err)
 	}

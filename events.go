@@ -69,23 +69,22 @@ func (r *ring) after(seq uint64, n int) (evs []event, oldest uint64, grown <-cha
 
 // hooks turn what the node reports into events.
 type hooks struct {
-	proc.NopHooks
 	events *ring
 }
 
-func (h hooks) OnSpawn(info proc.Info) {
+func (h hooks) onSpawn(info proc.Info) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_SPAWNED, &inspectv1.Event{
 		Kind: &inspectv1.Event_Spawned{Spawned: processInfoTo(info)},
 	})
 }
 
-func (h hooks) OnExit(info proc.Info, reason string) {
+func (h hooks) onExit(info proc.Info, reason string) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_EXITED, &inspectv1.Event{
 		Kind: &inspectv1.Event_Exited{Exited: &inspectv1.Exited{Process: processInfoTo(info), Reason: text(reason)}},
 	})
 }
 
-func (h hooks) OnDeadLetter(from, to proc.PID, body proto.Message, reason string) {
+func (h hooks) onDeadLetter(from, to proc.PID, body proto.Message, reason string) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_DEAD_LETTER, &inspectv1.Event{
 		Kind: &inspectv1.Event_DeadLetter{DeadLetter: &inspectv1.DeadLetter{
 			From: from.Proto(), To: to.Proto(), Type: string(proto.MessageName(body)), Reason: text(reason),
@@ -93,25 +92,25 @@ func (h hooks) OnDeadLetter(from, to proc.PID, body proto.Message, reason string
 	})
 }
 
-func (h hooks) OnLinkUp(peer proc.NodeID) {
+func (h hooks) onLinkUp(peer proc.NodeID) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_LINK_UP, &inspectv1.Event{
 		Kind: &inspectv1.Event_LinkUp{LinkUp: nodeIDTo(peer)},
 	})
 }
 
-func (h hooks) OnLinkDown(peer proc.NodeID, err error) {
+func (h hooks) onLinkDown(peer proc.NodeID, err error) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_LINK_DOWN, &inspectv1.Event{
 		Kind: &inspectv1.Event_LinkDown{LinkDown: &inspectv1.LinkDown{Peer: nodeIDTo(peer), Error: errText(err)}},
 	})
 }
 
-func (h hooks) OnMemberUp(m proc.Member) {
+func (h hooks) onMemberUp(m proc.Member) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_MEMBER_UP, &inspectv1.Event{
 		Kind: &inspectv1.Event_MemberUp{MemberUp: memberTo(m)},
 	})
 }
 
-func (h hooks) OnMemberDown(m proc.Member) {
+func (h hooks) onMemberDown(m proc.Member) {
 	h.events.add(inspectv1.EventKind_EVENT_KIND_MEMBER_DOWN, &inspectv1.Event{
 		Kind: &inspectv1.Event_MemberDown{MemberDown: memberTo(m)},
 	})

@@ -12,7 +12,7 @@
 //	in := inspect.New()
 //	node, err := proc.NewNode(proc.Config{
 //		// ...
-//		Hooks: proc.JoinHooks(in.Hooks(), otherHooks),
+//		Hooks: []proc.Hooks{in.Hooks(), otherHooks},
 //	})
 //	// ...
 //	in.Register(inspectServer, node)

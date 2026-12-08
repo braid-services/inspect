@@ -31,7 +31,7 @@ limited on its own.
 in := inspect.New() // inspect.AllowActions() to allow Send, Call and Exit
 node, err := proc.NewNode(proc.Config{
 	// ...
-	Hooks: proc.JoinHooks(in.Hooks(), otherHooks),
+	Hooks: []proc.Hooks{in.Hooks(), otherHooks},
 })
 // ...
 srv := grpc.NewServer(opts...) // the application's credentials and interceptors

@@ -130,8 +130,15 @@ func New(opts ...Option) *Inspector {
 
 // Hooks are what turn the node's spawns, exits, links, members and dead
 // letters into events. They only add to a bounded ring: they never block.
-// Give them to the node's Config.Hooks, beside others with proc.JoinHooks.
-func (in *Inspector) Hooks() proc.Hooks { return hooks{events: in.events} }
+// List them in the node's Config.Hooks, beside any others.
+func (in *Inspector) Hooks() proc.Hooks {
+	h := hooks{events: in.events}
+	return proc.Hooks{
+		OnSpawn: h.onSpawn, OnExit: h.onExit, OnDeadLetter: h.onDeadLetter,
+		OnLinkUp: h.onLinkUp, OnLinkDown: h.onLinkDown,
+		OnMemberUp: h.onMemberUp, OnMemberDown: h.onMemberDown,
+	}
+}
 
 // Register serves the Inspector on r for node, whose Config.Hooks hold
 // in's: once per registrar, as gRPC takes a service once. An Inspector

@@ -3,6 +3,7 @@ package inspect_test
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,7 +27,7 @@ func cluster(t *testing.T, opts []inspect.Option, more []proctest.Option, names 
 		proctest.WithConfig(func(name string, cfg *proc.Config) {
 			in := inspect.New(append([]inspect.Option{inspect.WithLogger(quiet)}, opts...)...)
 			inspectors[name] = in
-			cfg.Hooks = proc.JoinHooks(in.Hooks(), cfg.Hooks)
+			cfg.Hooks = slices.Insert(cfg.Hooks, 0, in.Hooks())
 		}),
 		proctest.WithServices(func(n *proc.Node, s *grpc.Server) { inspectors[n.ID().Name].Register(s, n) }),
 	}, more...), names...)
