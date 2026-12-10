@@ -3,6 +3,26 @@
 Each release says what broke and how to move, what was added, and what was
 fixed.
 
+## v0.4.0 (2026-12-10)
+
+For braid.services/proc v0.4.1, whose wire is v0.4.0's: a cluster moves
+to it all at once. inspect's API and `braid.inspect.v1` are v0.2.0's: a
+console reads nodes of v0.2.0 and v0.4.0 alike. From this release,
+inspect's minor version is proc's, and there is no v0.3.
+
+```sh
+go get braid.services/inspect@v0.4.0
+```
+
+### Breaking
+
+- Requires braid.services/proc v0.4.1. proc v0.4.0 changed the wire: a
+  node of proc v0.4 and one of an earlier release refuse each other's
+  links. Stop the cluster and start it again on v0.4, or start v0.4
+  nodes as a cluster of their own and move the work to it, as [proc's
+  notes](https://github.com/braid-services/proc/blob/v0.4.0/CHANGES.md#v040-2026-12-10)
+  say.
+
 ## v0.2.0 (2026-12-08)
 
 The connector: a node connects out to a console that its network does
