@@ -2373,7 +2373,7 @@ var File_braid_inspect_v1_inspect_proto protoreflect.FileDescriptor
 
 const file_braid_inspect_v1_inspect_proto_rawDesc = "" +
 	"\n" +
-	"\x1ebraid/inspect/v1/inspect.proto\x12\x10braid.inspect.v1\x1a\x18braid/proc/v1/proc.proto\x1a\x19google/protobuf/any.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\">\n" +
+	"\x1ebraid/inspect/v1/inspect.proto\x12\x10braid.inspect.v1\x1a\x17braid/proc/v1/pid.proto\x1a\x19google/protobuf/any.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\">\n" +
 	"\x06NodeID\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vincarnation\x18\x02 \x01(\x04R\vincarnation\"H\n" +

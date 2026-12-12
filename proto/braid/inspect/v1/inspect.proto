@@ -5,7 +5,7 @@ syntax = "proto3";
 
 package braid.inspect.v1;
 
-import "braid/proc/v1/proc.proto";
+import "braid/proc/v1/pid.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";

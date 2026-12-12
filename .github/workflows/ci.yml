@@ -28,8 +28,8 @@ jobs:
       - name: Lint and regenerate the protos
         run: |
           proc=$(go mod download -json braid.services/proc | jq -r .Dir)
-          diff third_party/braid/proc/v1/proc.proto "$proc/proto/braid/proc/v1/proc.proto" ||
-            (echo "third_party's proc.proto is not the one of the proc go.mod requires" && exit 1)
+          diff third_party/braid/proc/v1/pid.proto "$proc/proto/braid/proc/v1/pid.proto" ||
+            (echo "third_party's pid.proto is not the one of the proc go.mod requires" && exit 1)
           buf lint
           buf generate
           test -z "$(git status --porcelain -- '*.pb.go')" || (git status --short -- '*.pb.go' && echo "generated code is stale: run buf generate" && exit 1)

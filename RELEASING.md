@@ -15,7 +15,7 @@ how to move; one that does neither is a patch (v0.N.M).
    and what was fixed. Pushed to main first, so that the checks below run
    on the commit to tag.
 2. **proc is a release.** `go.mod` requires a tagged version, not a commit
-   of its main, and `third_party/braid/proc/v1/proc.proto` is that
+   of its main, and `third_party/braid/proc/v1/pid.proto` is that
    release's, which CI checks.
 3. **The slow checks** pass on the commit to tag, each dispatched with
    `gh workflow run <file> --ref main`:
