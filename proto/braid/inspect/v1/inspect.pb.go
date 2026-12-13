@@ -1340,7 +1340,10 @@ type ListProcessesRequest struct {
 	// PID. One with none of it is left out: sorted by the mailbox's depth, a
 	// list has no process whose mailbox is empty. A sorted list needs a limit,
 	// of 1000 at most.
-	Order         Order `protobuf:"varint,7,opt,name=order,proto3,enum=braid.inspect.v1.Order" json:"order,omitempty"`
+	Order Order `protobuf:"varint,7,opt,name=order,proto3,enum=braid.inspect.v1.Order" json:"order,omitempty"`
+	// Only these processes of this node, 1000 at most; none is every process.
+	// One that does not run is left out. The node reads no others.
+	Pids          []*v1.PID `protobuf:"bytes,8,rep,name=pids,proto3" json:"pids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1415,6 +1418,13 @@ func (x *ListProcessesRequest) GetOrder() Order {
 		return x.Order
 	}
 	return Order_ORDER_UNSPECIFIED
+}
+
+func (x *ListProcessesRequest) GetPids() []*v1.PID {
+	if x != nil {
+		return x.Pids
+	}
+	return nil
 }
 
 // ListProcessesResponse is a part of the list: at most 1000 processes, and
@@ -2643,7 +2653,7 @@ const file_braid_inspect_v1_inspect_proto_rawDesc = "" +
 	"\x04node\x18\x01 \x01(\v2\x1a.braid.inspect.v1.NodeInfoR\x04node\x120\n" +
 	"\x06server\x18\x02 \x01(\v2\x18.braid.inspect.v1.ServerR\x06server\x126\n" +
 	"\bposition\x18\x03 \x01(\v2\x1a.braid.inspect.v1.PositionR\bposition\x12.\n" +
-	"\x04time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\"\xe2\x01\n" +
+	"\x04time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\"\x8a\x02\n" +
 	"\x14ListProcessesRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x124\n" +
@@ -2651,7 +2661,8 @@ const file_braid_inspect_v1_inspect_proto_rawDesc = "" +
 	"\vmin_mailbox\x18\x04 \x01(\rR\n" +
 	"minMailbox\x12\x14\n" +
 	"\x05limit\x18\x06 \x01(\rR\x05limit\x12-\n" +
-	"\x05order\x18\a \x01(\x0e2\x17.braid.inspect.v1.OrderR\x05orderJ\x04\b\x05\x10\x06\"\xd0\x01\n" +
+	"\x05order\x18\a \x01(\x0e2\x17.braid.inspect.v1.OrderR\x05order\x12&\n" +
+	"\x04pids\x18\b \x03(\v2\x12.braid.proc.v1.PIDR\x04pidsJ\x04\b\x05\x10\x06\"\xd0\x01\n" +
 	"\x15ListProcessesResponse\x12;\n" +
 	"\tprocesses\x18\x01 \x03(\v2\x1d.braid.inspect.v1.ProcessInfoR\tprocesses\x12\x12\n" +
 	"\x04more\x18\x02 \x01(\bR\x04more\x126\n" +
@@ -2845,57 +2856,58 @@ var file_braid_inspect_v1_inspect_proto_depIdxs = []int32{
 	36, // 25: braid.inspect.v1.GetNodeResponse.time:type_name -> google.protobuf.Timestamp
 	1,  // 26: braid.inspect.v1.ListProcessesRequest.state:type_name -> braid.inspect.v1.ProcessState
 	2,  // 27: braid.inspect.v1.ListProcessesRequest.order:type_name -> braid.inspect.v1.Order
-	11, // 28: braid.inspect.v1.ListProcessesResponse.processes:type_name -> braid.inspect.v1.ProcessInfo
-	5,  // 29: braid.inspect.v1.ListProcessesResponse.position:type_name -> braid.inspect.v1.Position
-	36, // 30: braid.inspect.v1.ListProcessesResponse.time:type_name -> google.protobuf.Timestamp
-	13, // 31: braid.inspect.v1.GetProcessRequest.target:type_name -> braid.inspect.v1.Target
-	37, // 32: braid.inspect.v1.GetProcessRequest.inspect_timeout:type_name -> google.protobuf.Duration
-	11, // 33: braid.inspect.v1.GetProcessResponse.process:type_name -> braid.inspect.v1.ProcessInfo
-	35, // 34: braid.inspect.v1.GetProcessResponse.inspect:type_name -> braid.inspect.v1.GetProcessResponse.InspectEntry
-	13, // 35: braid.inspect.v1.SendRequest.target:type_name -> braid.inspect.v1.Target
-	39, // 36: braid.inspect.v1.SendRequest.body:type_name -> google.protobuf.Any
-	13, // 37: braid.inspect.v1.CallRequest.target:type_name -> braid.inspect.v1.Target
-	39, // 38: braid.inspect.v1.CallRequest.body:type_name -> google.protobuf.Any
-	39, // 39: braid.inspect.v1.CallResponse.body:type_name -> google.protobuf.Any
-	13, // 40: braid.inspect.v1.ExitRequest.target:type_name -> braid.inspect.v1.Target
-	5,  // 41: braid.inspect.v1.WatchRequest.from:type_name -> braid.inspect.v1.Position
-	3,  // 42: braid.inspect.v1.WatchRequest.kinds:type_name -> braid.inspect.v1.EventKind
-	29, // 43: braid.inspect.v1.WatchResponse.event:type_name -> braid.inspect.v1.Event
-	28, // 44: braid.inspect.v1.WatchResponse.gap:type_name -> braid.inspect.v1.Gap
-	5,  // 45: braid.inspect.v1.Gap.next:type_name -> braid.inspect.v1.Position
-	36, // 46: braid.inspect.v1.Event.time:type_name -> google.protobuf.Timestamp
-	11, // 47: braid.inspect.v1.Event.spawned:type_name -> braid.inspect.v1.ProcessInfo
-	30, // 48: braid.inspect.v1.Event.exited:type_name -> braid.inspect.v1.Exited
-	4,  // 49: braid.inspect.v1.Event.link_up:type_name -> braid.inspect.v1.NodeID
-	31, // 50: braid.inspect.v1.Event.link_down:type_name -> braid.inspect.v1.LinkDown
-	32, // 51: braid.inspect.v1.Event.dead_letter:type_name -> braid.inspect.v1.DeadLetter
-	7,  // 52: braid.inspect.v1.Event.member_up:type_name -> braid.inspect.v1.Member
-	7,  // 53: braid.inspect.v1.Event.member_down:type_name -> braid.inspect.v1.Member
-	33, // 54: braid.inspect.v1.Event.action:type_name -> braid.inspect.v1.Action
-	11, // 55: braid.inspect.v1.Exited.process:type_name -> braid.inspect.v1.ProcessInfo
-	4,  // 56: braid.inspect.v1.LinkDown.peer:type_name -> braid.inspect.v1.NodeID
-	38, // 57: braid.inspect.v1.DeadLetter.from:type_name -> braid.proc.v1.PID
-	38, // 58: braid.inspect.v1.DeadLetter.to:type_name -> braid.proc.v1.PID
-	38, // 59: braid.inspect.v1.Action.target:type_name -> braid.proc.v1.PID
-	14, // 60: braid.inspect.v1.Inspector.GetNode:input_type -> braid.inspect.v1.GetNodeRequest
-	16, // 61: braid.inspect.v1.Inspector.ListProcesses:input_type -> braid.inspect.v1.ListProcessesRequest
-	18, // 62: braid.inspect.v1.Inspector.GetProcess:input_type -> braid.inspect.v1.GetProcessRequest
-	20, // 63: braid.inspect.v1.Inspector.Send:input_type -> braid.inspect.v1.SendRequest
-	22, // 64: braid.inspect.v1.Inspector.Call:input_type -> braid.inspect.v1.CallRequest
-	24, // 65: braid.inspect.v1.Inspector.Exit:input_type -> braid.inspect.v1.ExitRequest
-	26, // 66: braid.inspect.v1.Inspector.Watch:input_type -> braid.inspect.v1.WatchRequest
-	15, // 67: braid.inspect.v1.Inspector.GetNode:output_type -> braid.inspect.v1.GetNodeResponse
-	17, // 68: braid.inspect.v1.Inspector.ListProcesses:output_type -> braid.inspect.v1.ListProcessesResponse
-	19, // 69: braid.inspect.v1.Inspector.GetProcess:output_type -> braid.inspect.v1.GetProcessResponse
-	21, // 70: braid.inspect.v1.Inspector.Send:output_type -> braid.inspect.v1.SendResponse
-	23, // 71: braid.inspect.v1.Inspector.Call:output_type -> braid.inspect.v1.CallResponse
-	25, // 72: braid.inspect.v1.Inspector.Exit:output_type -> braid.inspect.v1.ExitResponse
-	27, // 73: braid.inspect.v1.Inspector.Watch:output_type -> braid.inspect.v1.WatchResponse
-	67, // [67:74] is the sub-list for method output_type
-	60, // [60:67] is the sub-list for method input_type
-	60, // [60:60] is the sub-list for extension type_name
-	60, // [60:60] is the sub-list for extension extendee
-	0,  // [0:60] is the sub-list for field type_name
+	38, // 28: braid.inspect.v1.ListProcessesRequest.pids:type_name -> braid.proc.v1.PID
+	11, // 29: braid.inspect.v1.ListProcessesResponse.processes:type_name -> braid.inspect.v1.ProcessInfo
+	5,  // 30: braid.inspect.v1.ListProcessesResponse.position:type_name -> braid.inspect.v1.Position
+	36, // 31: braid.inspect.v1.ListProcessesResponse.time:type_name -> google.protobuf.Timestamp
+	13, // 32: braid.inspect.v1.GetProcessRequest.target:type_name -> braid.inspect.v1.Target
+	37, // 33: braid.inspect.v1.GetProcessRequest.inspect_timeout:type_name -> google.protobuf.Duration
+	11, // 34: braid.inspect.v1.GetProcessResponse.process:type_name -> braid.inspect.v1.ProcessInfo
+	35, // 35: braid.inspect.v1.GetProcessResponse.inspect:type_name -> braid.inspect.v1.GetProcessResponse.InspectEntry
+	13, // 36: braid.inspect.v1.SendRequest.target:type_name -> braid.inspect.v1.Target
+	39, // 37: braid.inspect.v1.SendRequest.body:type_name -> google.protobuf.Any
+	13, // 38: braid.inspect.v1.CallRequest.target:type_name -> braid.inspect.v1.Target
+	39, // 39: braid.inspect.v1.CallRequest.body:type_name -> google.protobuf.Any
+	39, // 40: braid.inspect.v1.CallResponse.body:type_name -> google.protobuf.Any
+	13, // 41: braid.inspect.v1.ExitRequest.target:type_name -> braid.inspect.v1.Target
+	5,  // 42: braid.inspect.v1.WatchRequest.from:type_name -> braid.inspect.v1.Position
+	3,  // 43: braid.inspect.v1.WatchRequest.kinds:type_name -> braid.inspect.v1.EventKind
+	29, // 44: braid.inspect.v1.WatchResponse.event:type_name -> braid.inspect.v1.Event
+	28, // 45: braid.inspect.v1.WatchResponse.gap:type_name -> braid.inspect.v1.Gap
+	5,  // 46: braid.inspect.v1.Gap.next:type_name -> braid.inspect.v1.Position
+	36, // 47: braid.inspect.v1.Event.time:type_name -> google.protobuf.Timestamp
+	11, // 48: braid.inspect.v1.Event.spawned:type_name -> braid.inspect.v1.ProcessInfo
+	30, // 49: braid.inspect.v1.Event.exited:type_name -> braid.inspect.v1.Exited
+	4,  // 50: braid.inspect.v1.Event.link_up:type_name -> braid.inspect.v1.NodeID
+	31, // 51: braid.inspect.v1.Event.link_down:type_name -> braid.inspect.v1.LinkDown
+	32, // 52: braid.inspect.v1.Event.dead_letter:type_name -> braid.inspect.v1.DeadLetter
+	7,  // 53: braid.inspect.v1.Event.member_up:type_name -> braid.inspect.v1.Member
+	7,  // 54: braid.inspect.v1.Event.member_down:type_name -> braid.inspect.v1.Member
+	33, // 55: braid.inspect.v1.Event.action:type_name -> braid.inspect.v1.Action
+	11, // 56: braid.inspect.v1.Exited.process:type_name -> braid.inspect.v1.ProcessInfo
+	4,  // 57: braid.inspect.v1.LinkDown.peer:type_name -> braid.inspect.v1.NodeID
+	38, // 58: braid.inspect.v1.DeadLetter.from:type_name -> braid.proc.v1.PID
+	38, // 59: braid.inspect.v1.DeadLetter.to:type_name -> braid.proc.v1.PID
+	38, // 60: braid.inspect.v1.Action.target:type_name -> braid.proc.v1.PID
+	14, // 61: braid.inspect.v1.Inspector.GetNode:input_type -> braid.inspect.v1.GetNodeRequest
+	16, // 62: braid.inspect.v1.Inspector.ListProcesses:input_type -> braid.inspect.v1.ListProcessesRequest
+	18, // 63: braid.inspect.v1.Inspector.GetProcess:input_type -> braid.inspect.v1.GetProcessRequest
+	20, // 64: braid.inspect.v1.Inspector.Send:input_type -> braid.inspect.v1.SendRequest
+	22, // 65: braid.inspect.v1.Inspector.Call:input_type -> braid.inspect.v1.CallRequest
+	24, // 66: braid.inspect.v1.Inspector.Exit:input_type -> braid.inspect.v1.ExitRequest
+	26, // 67: braid.inspect.v1.Inspector.Watch:input_type -> braid.inspect.v1.WatchRequest
+	15, // 68: braid.inspect.v1.Inspector.GetNode:output_type -> braid.inspect.v1.GetNodeResponse
+	17, // 69: braid.inspect.v1.Inspector.ListProcesses:output_type -> braid.inspect.v1.ListProcessesResponse
+	19, // 70: braid.inspect.v1.Inspector.GetProcess:output_type -> braid.inspect.v1.GetProcessResponse
+	21, // 71: braid.inspect.v1.Inspector.Send:output_type -> braid.inspect.v1.SendResponse
+	23, // 72: braid.inspect.v1.Inspector.Call:output_type -> braid.inspect.v1.CallResponse
+	25, // 73: braid.inspect.v1.Inspector.Exit:output_type -> braid.inspect.v1.ExitResponse
+	27, // 74: braid.inspect.v1.Inspector.Watch:output_type -> braid.inspect.v1.WatchResponse
+	68, // [68:75] is the sub-list for method output_type
+	61, // [61:68] is the sub-list for method input_type
+	61, // [61:61] is the sub-list for extension type_name
+	61, // [61:61] is the sub-list for extension extendee
+	0,  // [0:61] is the sub-list for field type_name
 }
 
 func init() { file_braid_inspect_v1_inspect_proto_init() }

@@ -38,6 +38,8 @@ const (
 	// maxSorted is the highest limit of a sorted list, whose processes the
 	// node holds as it sorts.
 	maxSorted = 1000
+	// maxPIDs is how many PIDs a list may be of, when it names them.
+	maxPIDs = 1000
 )
 
 // Option configures an Inspector.

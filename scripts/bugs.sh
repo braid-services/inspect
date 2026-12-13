@@ -126,13 +126,13 @@ bug cursorOffByOne 'InOrder|GapHonest' $events 's/\t\t\tpos = from\.GetSequence\
 # held, and says nothing of what it skipped.
 bug silentGap 'NoneMissed|GapFirst' $events 's/\t\t\tif err := send\(&inspectv1\.WatchResponse\{Kind: &inspectv1\.WatchResponse_Gap\{Gap: &inspectv1\.Gap\{Next: next\}\}\}\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n/\t\t\t_ = next\n/'
 # A list begins before its position is read.
-bug snapshotFirst - $server 's/next: &inspectv1\.ListProcessesResponse\{Position: in\.position\(n\)\}\}\n/next: &inspectv1.ListProcessesResponse{}}\n\tfirst := c.next\n/; s/(\tfor p := range n\.All\(\) \{\n)/$1\t\tif first.Position == nil {\n\t\t\tfirst.Position = in.position(n)\n\t\t}\n/'
+bug snapshotFirst - $server 's/next: &inspectv1\.ListProcessesResponse\{Position: in\.position\(n\)\}\}\n/next: &inspectv1.ListProcessesResponse{}}\n\tfirst := c.next\n/; s/(\tfor p := range ps \{\n)/$1\t\tif first.Position == nil {\n\t\t\tfirst.Position = in.position(n)\n\t\t}\n/'
 # A hook waits for a watcher to take its event.
 bug blockingHook - $events 's/\tclose\(r\.grown\)\n\tr\.grown = make\(chan struct\{\}\)\n/\tr.mu.Unlock()\n\tr.grown <- struct{}{}\n\tr.mu.Lock()\n/'
 # An action runs without AllowActions.
 bug actionsByDefault - $actions 's/\tif !in\.actions \{/\tif false \&\& !in.actions {/'
 # A target on another node is looked up as one of this node.
-bug remoteTarget - $server 's/\t\tif pid\.Node != n\.ID\(\)\.Name \{/\t\tif false \&\& pid.Node != n.ID().Name {/'
+bug remoteTarget - $server 's/\tif pid\.Node != n\.ID\(\)\.Name \{/\tif false \&\& pid.Node != n.ID().Name {/'
 # A list goes on past the limit its client gave.
 bug limitIgnored - $server 's/\t\tif listed == req\.GetLimit\(\)/\t\tif false \&\& listed == req.GetLimit()/'
 # A response of a list holds however many processes there are.
@@ -140,7 +140,17 @@ bug unboundedList - $server 's/len\(c\.next\.Processes\) == chunkProcesses \|\| 
 # And however many bytes they take.
 bug unboundedBytes - $server 's/ \|\| c\.size > 0 && c\.size\+bytes > chunkBytes//'
 # A list reads every process as it begins, and holds them all.
-bug listHeld - $server 's/\tfor p := range n\.All\(\) \{/\tfor _, p := range n.Processes() {/'
+bug listHeld - $server 's/\t\treturn n\.All\(\)\n/\t\treturn slices.Values(n.Processes())\n/'
+# A list that names its PIDs is of every process.
+bug pidsIgnored - $server 's/\tif len\(pids\) == 0 \{/\tif true {/'
+# It reads every process for those it names.
+bug pidsAmongAll - $server 's/for _, pid := range pids \{\n\t\t\tif p, runs := n\.Process\(pid\); runs && !yield\(p\) \{/for p := range n.All() {\n\t\t\tif slices.Contains(pids, p.PID) \&\& !yield(p) {/'
+# It names one twice, and has it twice.
+bug pidsTwice - $server 's/return slices\.Compact\(pids\), nil/return pids, nil/'
+# It is in the order its PIDs came in.
+bug pidsAsGiven - $server 's/\tslices\.SortFunc\(pids, .*?\n\t\}\)\n//s'
+# It names however many its client sends.
+bug pidsUnbounded - $server 's/if len\(ps\) > maxPIDs \{/if false {/'
 # The process that a response has no room for goes into the next as it was
 # before that response was sent.
 bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tbytes = proto\.Size\(info\)\n//s'

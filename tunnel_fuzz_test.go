@@ -21,6 +21,7 @@ import (
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
 	"braid.services/proc"
+	procv1 "braid.services/proc/proto/braid/proc/v1"
 )
 
 // consoleStream is a console's stream that a test drives: Recv hands the
@@ -263,6 +264,9 @@ func fuzzRequest(o *ops, id uint64, targets []*inspectv1.Target) *inspectv1.ToNo
 	case 1:
 		b := o.next()
 		f.Request = &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{Limit: uint32(b % 3), Order: inspectv1.Order(b / 3 % 6)}}
+		if pid := target.GetPid(); b/18%2 == 1 && pid != nil {
+			f.GetListProcesses().Pids = []*procv1.PID{pid}
+		}
 	case 2:
 		f.Request = &inspectv1.ToNode_GetProcess{GetProcess: &inspectv1.GetProcessRequest{Target: target, Inspect: o.next()%2 == 0}}
 	case 3:

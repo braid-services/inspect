@@ -3,6 +3,7 @@ package inspect
 import (
 	"cmp"
 	"container/heap"
+	"iter"
 	"math"
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
@@ -30,12 +31,12 @@ type ranked struct {
 	info proc.Info
 }
 
-// top reads every process of n, and returns the first of those that match
-// req, as many as its limit, in the list's order, and whether others follow.
-// It holds no more than it returns, and their IDs.
-func top(n *proc.Node, req *inspectv1.ListProcessesRequest, by func(proc.Info) int64) (most []*ranked, more bool) {
+// top reads all of ps, and returns the first of those that match req, as many
+// as its limit, in the list's order, and whether others follow. It holds no
+// more than it returns.
+func top(ps iter.Seq[proc.Info], req *inspectv1.ListProcessesRequest, by func(proc.Info) int64) (most []*ranked, more bool) {
 	var held last
-	for p := range n.All() {
+	for p := range ps {
 		much := by(p)
 		switch {
 		case much <= 0 || !matches(p, req):

@@ -231,6 +231,9 @@ message ListProcessesRequest {
   // list has no process whose mailbox is empty. A sorted list needs a limit,
   // of 1000 at most.
   Order order = 7;
+  // Only these processes of this node, 1000 at most; none is every process.
+  // One that does not run is left out. The node reads no others.
+  repeated braid.proc.v1.PID pids = 8;
 }
 
 // Order is what a list of processes is sorted by.

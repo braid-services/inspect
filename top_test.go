@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,10 +13,12 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
 	"braid.services/proc"
+	procv1 "braid.services/proc/proto/braid/proc/v1"
 )
 
 // keyed are what each order sorts by, as the node's own snapshot has it.
@@ -167,6 +170,114 @@ func TestSortedListsBounded(t *testing.T) {
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatalf("a sorted list that could not be sent ended with %v", err)
+		}
+	})
+}
+
+// A list that names its PIDs has those of them that run, each once and by
+// PID, and is filtered, limited and sorted as any other.
+// Guards I12, I20.
+func TestListsOfPIDs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := cluster(t, nil, nil, "a", "b")
+		n := c.Node("a")
+		var pids []proc.PID
+		for i := range 6 {
+			w, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error { <-p.Context().Done(); return nil }, proc.WithLabel([]string{"even", "odd"}[i%2]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 10 - i {
+				_ = w.Send(t.Context(), n, ping(0))
+			}
+			pids = append(pids, w.PID())
+		}
+		if err := n.Exit(t.Context(), pids[3], "done"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		before := pids[4]
+		before.Incarnation--
+		other, err := c.Node("b").Spawn(waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		of := func(ps ...proc.PID) (out []*procv1.PID) {
+			for _, p := range ps {
+				out = append(out, p.Proto())
+			}
+			return out
+		}
+		for name, tc := range map[string]struct {
+			req  *inspectv1.ListProcessesRequest
+			want []int // of pids
+			more bool
+		}{
+			"in another order, some twice": {&inspectv1.ListProcessesRequest{Pids: of(pids[5], pids[1], pids[5], pids[2], pids[1])}, []int{1, 2, 5}, false},
+			"one that has exited":          {&inspectv1.ListProcessesRequest{Pids: of(pids[3], pids[0])}, []int{0}, false},
+			"none that runs":               {&inspectv1.ListProcessesRequest{Pids: of(pids[3])}, nil, false},
+			"of before a restart":          {&inspectv1.ListProcessesRequest{Pids: of(before, pids[1])}, []int{1}, false},
+			"and after it":                 {&inspectv1.ListProcessesRequest{Pids: of(pids[4], before, pids[4])}, []int{4}, false},
+			"of a label":                   {&inspectv1.ListProcessesRequest{Pids: of(pids[0], pids[1], pids[5]), Label: "odd"}, []int{1, 5}, false},
+			"up to a limit":                {&inspectv1.ListProcessesRequest{Pids: of(pids[0], pids[1], pids[2]), Limit: 2}, []int{0, 1}, true},
+			"up to as many as there are":   {&inspectv1.ListProcessesRequest{Pids: of(pids[0], pids[1], pids[3]), Limit: 2}, []int{0, 1}, false},
+			"sorted":                       {&inspectv1.ListProcessesRequest{Pids: of(pids[5], pids[4], pids[2]), Limit: 2, Order: inspectv1.Order_ORDER_MAILBOX_DEPTH}, []int{2, 4}, true},
+			"as many as may be":            {&inspectv1.ListProcessesRequest{Pids: slices.Repeat(of(pids[0]), 1000)}, []int{0}, false},
+		} {
+			ps, in := list(t, client(c, "a"), tc.req)
+			var got []int
+			for _, p := range ps {
+				got = append(got, slices.Index(pids, proc.PIDFromProto(p.GetPid())))
+				if i := got[len(got)-1]; int(p.GetMailbox().GetDepth()) != 10-i {
+					t.Errorf("%s: process %d has %v", name, i, p.GetMailbox())
+				}
+			}
+			if !slices.Equal(got, tc.want) || len(in) != 1 || in[0].GetMore() != tc.more || in[0].GetPosition() == nil {
+				t.Errorf("%s: %v (more: %v), want %v", name, got, in[0].GetMore(), tc.want)
+			}
+		}
+		for says, req := range map[string]*inspectv1.ListProcessesRequest{
+			`of node "b", not of "a"`: {Pids: of(pids[0], other.PID())},
+			"1001 PIDs, over 1000":    {Pids: slices.Repeat(of(pids[0]), 1001)},
+		} {
+			s, err := client(c, "a").ListProcesses(t.Context(), req)
+			if err == nil {
+				_, err = s.Recv()
+			}
+			if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), says) {
+				t.Errorf("%v, want %q", err, says)
+			}
+		}
+	})
+}
+
+// A list of some PIDs costs the node those, however many processes it runs.
+// Guards I12.
+func TestListOfPIDsReadsNoOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, in := solo(t)
+		var pid proc.PID
+		for range 10_000 {
+			w, err := n.Spawn(waiting)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid = w.PID()
+		}
+		synctest.Wait()
+		req := &inspectv1.ListProcessesRequest{Pids: []*procv1.PID{pid.Proto()}}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		const lists = 20
+		for range lists {
+			s, done := listDirect(t.Context(), in, req, 1)
+			if err := <-done; err != nil || len((<-s.sent).GetProcesses()) != 1 {
+				t.Fatal(err)
+			}
+		}
+		runtime.ReadMemStats(&after)
+		if took := (after.TotalAlloc - before.TotalAlloc) / lists; took > 40_000 { // the IDs of all take twice that
+			t.Fatalf("a list of one process took %d bytes", took)
 		}
 	})
 }

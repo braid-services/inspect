@@ -3,6 +3,8 @@ package inspect
 import (
 	"cmp"
 	"context"
+	"iter"
+	"slices"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -13,6 +15,7 @@ import (
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
 	"braid.services/proc"
+	procv1 "braid.services/proc/proto/braid/proc/v1"
 )
 
 // GetNode is the node's snapshot, with what the Inspector serves and the
@@ -34,8 +37,9 @@ func (in *Inspector) GetNode(_ context.Context, req *inspectv1.GetNodeRequest) (
 
 // ListProcesses streams the processes the request's filters match, in PID
 // order, a chunk at a time. It holds the IDs of those that run as it begins,
-// and reads each as its turn comes, as fast as the client reads the chunks.
-// Sorted, it reads them all first, and holds as many as the limit.
+// or of those the request names, and reads each as its turn comes, as fast as
+// the client reads the chunks. Sorted, it reads them all first, and holds as
+// many as the limit.
 func (in *Inspector) ListProcesses(req *inspectv1.ListProcessesRequest, stream grpc.ServerStreamingServer[inspectv1.ListProcessesResponse]) error {
 	return in.list(stream.Context(), req, stream.Send)
 }
@@ -49,16 +53,21 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 	case sorted && (limit == 0 || limit > maxSorted):
 		return status.Errorf(codes.InvalidArgument, "inspect: a sorted list needs a limit from 1 to %d, not %d", maxSorted, limit)
 	}
+	n := in.node.Load()
+	pids, err := localPIDs(n, req.GetPids())
+	if err != nil {
+		return err
+	}
 	select {
 	case in.lists <- struct{}{}:
 		defer func() { <-in.lists }()
 	default:
 		return status.Errorf(codes.ResourceExhausted, "inspect: %d lists run already", cap(in.lists))
 	}
-	n := in.node.Load()
 	c := &chunks{send: send, next: &inspectv1.ListProcessesResponse{Position: in.position(n)}}
+	ps := processes(n, pids)
 	if sorted {
-		most, more := top(n, req, by)
+		most, more := top(ps, req, by)
 		for _, r := range most {
 			info := processInfoTo(r.info)
 			bytes := proto.Size(info)
@@ -73,7 +82,7 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 		return c.flush()
 	}
 	listed := uint32(0)
-	for p := range n.All() {
+	for p := range ps {
 		if !matches(p, req) {
 			continue
 		}
@@ -99,6 +108,21 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 		listed++
 	}
 	return c.flush()
+}
+
+// processes ranges over those of pids that run, or over every process of n if
+// there are none, in PID order, each read as its turn comes.
+func processes(n *proc.Node, pids []proc.PID) iter.Seq[proc.Info] {
+	if len(pids) == 0 {
+		return n.All()
+	}
+	return func(yield func(proc.Info) bool) {
+		for _, pid := range pids {
+			if p, runs := n.Process(pid); runs && !yield(p) {
+				return
+			}
+		}
+	}
 }
 
 // chunks sends a list in responses of at most chunkProcesses, and chunkBytes
@@ -172,16 +196,40 @@ func (in *Inspector) GetProcess(ctx context.Context, req *inspectv1.GetProcessRe
 	return resp, nil
 }
 
-// local is the PID of a process of this node that t names. A PID of
-// another node is InvalidArgument: that node's Inspector answers for it.
+// localPID is the PID p, of a process of this node. One of another node is
+// InvalidArgument: that node's Inspector answers for it.
+func localPID(n *proc.Node, p *procv1.PID) (proc.PID, error) {
+	pid := proc.PIDFromProto(p)
+	if pid.Node != n.ID().Name {
+		return proc.PID{}, status.Errorf(codes.InvalidArgument, "inspect: %s is a process of node %q, not of %q: ask its Inspector", pid, pid.Node, n.ID().Name)
+	}
+	return pid, nil
+}
+
+// localPIDs are the PIDs that a list names, in order and each once.
+func localPIDs(n *proc.Node, ps []*procv1.PID) ([]proc.PID, error) {
+	if len(ps) > maxPIDs {
+		return nil, status.Errorf(codes.InvalidArgument, "inspect: a list of %d PIDs, over %d", len(ps), maxPIDs)
+	}
+	pids := make([]proc.PID, 0, len(ps))
+	for _, p := range ps {
+		pid, err := localPID(n, p)
+		if err != nil {
+			return nil, err
+		}
+		pids = append(pids, pid)
+	}
+	slices.SortFunc(pids, func(a, b proc.PID) int {
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Incarnation, b.Incarnation))
+	})
+	return slices.Compact(pids), nil
+}
+
+// local is the PID of a process of this node that t names.
 func local(n *proc.Node, t *inspectv1.Target) (proc.PID, error) {
 	switch k := t.GetKind().(type) {
 	case *inspectv1.Target_Pid:
-		pid := proc.PIDFromProto(k.Pid)
-		if pid.Node != n.ID().Name {
-			return proc.PID{}, status.Errorf(codes.InvalidArgument, "inspect: %s is a process of node %q, not of %q: ask its Inspector", pid, pid.Node, n.ID().Name)
-		}
-		return pid, nil
+		return localPID(n, k.Pid)
 	case *inspectv1.Target_Name:
 		pid, ok := n.Whereis(k.Name)
 		if !ok {

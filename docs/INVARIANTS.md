@@ -192,12 +192,13 @@ process does not exit; one with none exits it `killed`.
 
 However a client asks, a response of a list has at most 1000 processes,
 and 256 KiB unless one process alone takes more, and the node holds no
-other process for the list, only their IDs, or for a sorted list as many
-as its limit, which is 1000 at most; at most `MaxWatches` watches,
-`MaxInspects` inspect calls and `MaxLists` lists run at once, one more
-being ResourceExhausted; an inspect call waits 10s at most, a call
-30s at most; an Exit's reason over 1 KiB is refused, and the caller's
-name and an error's text are cut to it.
+other process for the list, only their IDs, or for a sorted list as
+many as its limit, which is 1000 at most. A list that names its PIDs
+names 1000 at most, and the node reads no other process for it. At most
+`MaxWatches` watches, `MaxInspects` inspect calls and `MaxLists` lists
+run at once, one more being ResourceExhausted; an inspect call waits
+10s at most, a call 30s at most; an Exit's reason over 1 KiB is
+refused, and the caller's name and an error's text are cut to it.
 
 - **Enforced by:** `chunks`' bounds on a response, `list`'s on the limit
   of a sorted list, and the range of each over `Node.All`; the
@@ -205,10 +206,12 @@ name and an error's text are cut to it.
   `GetProcess` and `Call`, `Exit`'s check and `clip`
 - **Guards:** TestCall, TestClip, TestExitReasons, TestGetProcess,
   TestInspectsCapped, TestListProcessesChunkBytes, TestListProcessesChunks,
-  TestListsWhileTheNodeRuns, TestSortedLists, TestSortedListsBounded,
-  TestWatchesCapped
+  TestListOfPIDsReadsNoOther, TestListsOfPIDs, TestListsWhileTheNodeRuns,
+  TestSortedLists, TestSortedListsBounded, TestWatchesCapped
 - **Broken on purpose:** `unboundedList`: TestListProcessesChunks.
   `sortedUnbounded`, a sorted list of any limit: TestSortedListsBounded.
+  `pidsUnbounded`: TestListsOfPIDs. `pidsAmongAll`, every process read for
+  those named: TestListOfPIDsReadsNoOther.
   `unboundedBytes`: TestListProcessesChunkBytes. `listHeld`, every process
   read as the list begins: and `uncappedLists`: TestListsWhileTheNodeRuns.
   `uncappedInspects`: TestInspectsCapped. `uncappedWatches`:
@@ -393,7 +396,8 @@ is read once the one before has been sent.
 A sorted list, though, is read whole before its first response. It has
 those that match and have any of what it is sorted by, the most first and
 those with as much by PID, or the first `limit` of them: in order by what
-each shows.
+each shows. A list that names its PIDs is of those processes that run, each
+once.
 
 - **Enforced by:** `top`, for a sorted list, and `orders`, which take
   what they sort by from the snapshot that is sent; `list`, which ranges
@@ -403,8 +407,9 @@ each shows.
   `sendLocked`'s size check
 - **Builds on:** proc's `Node.All`
 - **Guards:** TestCallAgeAsShown, TestConsoleFramesTooLarge,
-  TestListProcessesChunks, TestListsWhileTheNodeRuns, TestSortedLists,
-  TestSortedListsBounded, TestTunnelCancelStopsList, FuzzTunnel
+  TestListProcessesChunks, TestListsOfPIDs, TestListsWhileTheNodeRuns,
+  TestSortedLists, TestSortedListsBounded, TestTunnelCancelStopsList,
+  FuzzTunnel
 - **FuzzTunnel:** Listed
 - **Broken on purpose:** `partAsWhole`, the error of a response that could
   not be sent dropped: TestConsoleFramesTooLarge, TestListsWhileTheNodeRuns.
@@ -415,7 +420,9 @@ each shows.
   TestSortedListsBounded. `zeroSorted`, `firstFound`, the first found kept
   and not those with the most, `heapUnfixed`, `tiesAnyhow`, `moreUnsaid` and
   `wrongOrder`: TestSortedLists. `ageAsRead`, calls sorted by their age as
-  each process was read: TestCallAgeAsShown.
+  each process was read: TestCallAgeAsShown. Of one that names its PIDs:
+  `pidsIgnored`, `pidsTwice` and `pidsAsGiven`, in the order they came in:
+  TestListsOfPIDs.
 
 ## What this map leaves open
 

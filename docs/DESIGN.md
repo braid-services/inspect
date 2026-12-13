@@ -194,6 +194,14 @@ since its age would be that at the moment its process was read. There is no
 order by messages a second, as proc counts only totals, and a rate would take
 two readings.
 
+A list with `pids` is of those processes alone. A client that shows some rows
+of a large node asks for their numbers again and again, and neither a request
+each nor a list of every process would do. They are a list, and not a method
+of their own, so that they come in the same order and responses, with the same
+filters, and count as one of `MaxLists`. Each is a whole PID, though the node
+is known: an ID alone, kept over the node's restart, would be another
+process's.
+
 A response has 1000 processes at most, and no more than 256 KiB, so that a
 watch's events on the same stream of a console wait for one response and not
 for the list. What breaks off a list, a limit of the transport or a process
