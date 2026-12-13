@@ -32,7 +32,7 @@ const (
 // Console is served by a console, and a node opens Connect to it. On that
 // stream the console sends the node the Inspector's requests, each with an
 // ID, and the node answers each with frames of that ID: a request's answer,
-// or a watch's responses then its End. The node sends a Hello first, and
+// or a list's or a watch's responses then its End. The node sends a Hello first, and
 // then nothing it is not asked for. The node answers for itself alone, as
 // an Inspector does, within the same limits; an action is refused unless
 // the node allows actions, and is logged under the caller the console
@@ -71,7 +71,7 @@ type Console_ConnectClient = grpc.BidiStreamingClient[FromNode, ToNode]
 // Console is served by a console, and a node opens Connect to it. On that
 // stream the console sends the node the Inspector's requests, each with an
 // ID, and the node answers each with frames of that ID: a request's answer,
-// or a watch's responses then its End. The node sends a Hello first, and
+// or a list's or a watch's responses then its End. The node sends a Hello first, and
 // then nothing it is not asked for. The node answers for itself alone, as
 // an Inspector does, within the same limits; an action is refused unless
 // the node allows actions, and is logged under the caller the console

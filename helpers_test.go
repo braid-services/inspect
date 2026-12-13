@@ -2,6 +2,7 @@ package inspect_test
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -61,6 +62,28 @@ func says(t *testing.T, err error, want codes.Code, names string) {
 	t.Helper()
 	if code(t, err, want); !strings.Contains(status.Convert(err).Message(), names) {
 		t.Fatalf("%v does not say %s", err, names)
+	}
+}
+
+// list is what ic lists for req: every process, and the responses they
+// came in.
+func list(t *testing.T, ic inspectv1.InspectorClient, req *inspectv1.ListProcessesRequest) ([]*inspectv1.ProcessInfo, []*inspectv1.ListProcessesResponse) {
+	t.Helper()
+	stream, err := ic.ListProcesses(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []*inspectv1.ProcessInfo
+	var responses []*inspectv1.ListProcessesResponse
+	for {
+		resp, err := stream.Recv()
+		if err == io.EOF {
+			return all, responses
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, responses = append(all, resp.GetProcesses()...), append(responses, resp)
 	}
 }
 

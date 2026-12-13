@@ -42,6 +42,7 @@ time, each with a 2-minute timeout.
 - [I17](#i17-what-a-consoles-stream-costs-is-bounded): What a console's stream costs is bounded
 - [I18](#i18-a-node-that-stops-ends-its-requests-then-its-side-of-the-stream): A node that stops ends its requests, then its side of the stream
 - [I19](#i19-a-node-connects-again-after-a-randomized-wait-until-told-to-stop): A node connects again after a randomized wait, until told to stop
+- [I20](#i20-a-list-is-whole-or-ends-with-an-error): A list is whole, or ends with an error
 
 ## I01 A watch sends each event once, in order
 
@@ -103,17 +104,17 @@ others as seen.
 
 ## I05 A snapshot's position is read before it
 
-The position `GetNode` and `ListProcesses` answer with is the node's last
-event before their snapshot: a watch from it hears of every change the
-snapshot does not show, and perhaps of some it does.
+The position `GetNode` and the first response of `ListProcesses` hold is
+the node's last event before their snapshot: a watch from it hears of every
+change the snapshot does not show, and perhaps of some it does.
 
 - **Enforced by:** each reads the position first (`Inspector.position`),
-  then the snapshot
+  then the snapshot, or the first process
 - **Builds on:** proc's I39 (a hook runs once the snapshots show what it
   reports)
-- **Guards:** TestSnapshotPosition
+- **Guards:** TestListsWhileTheNodeRuns, TestSnapshotPosition
 - **Broken on purpose:** `snapshotFirst`, `ListProcesses` reading the
-  position after its snapshot: TestSnapshotPosition.
+  position once its range has begun: TestSnapshotPosition.
 
 ## I06 A hook never waits for a watcher
 
@@ -189,18 +190,23 @@ process does not exit; one with none exits it `killed`.
 
 ## I12 What a client asks is bounded
 
-However a client asks, a page holds at most 1000 processes; at most
-`MaxWatches` watches and `MaxInspects` inspect calls run at once, one
-more being ResourceExhausted; an inspect call waits 10s at most, a call
+However a client asks, a response of a list has at most 1000 processes,
+and 256 KiB unless one process alone takes more, and the node holds no
+other process for the list, only their IDs; at most `MaxWatches` watches,
+`MaxInspects` inspect calls and `MaxLists` lists run at once, one more
+being ResourceExhausted; an inspect call waits 10s at most, a call
 30s at most; an Exit's reason over 1 KiB is refused, and the caller's
 name and an error's text are cut to it.
 
-- **Enforced by:** `ListProcesses`' limit, the semaphores `watches` and
-  `inspects`, the timeouts of `GetProcess` and `Call`, `Exit`'s check
-  and `clip`
+- **Enforced by:** `list`'s bounds on a response, and its range over
+  `Node.All`; the semaphores `watches`, `inspects` and `lists`, the
+  timeouts of `GetProcess` and `Call`, `Exit`'s check and `clip`
 - **Guards:** TestCall, TestClip, TestExitReasons, TestGetProcess,
-  TestInspectsCapped, TestListProcessesPages, TestWatchesCapped
-- **Broken on purpose:** `unboundedList`: TestListProcessesPages.
+  TestInspectsCapped, TestListProcessesChunkBytes, TestListProcessesChunks,
+  TestListsWhileTheNodeRuns, TestWatchesCapped
+- **Broken on purpose:** `unboundedList`: TestListProcessesChunks.
+  `unboundedBytes`: TestListProcessesChunkBytes. `listHeld`, every process
+  read as the list begins: and `uncappedLists`: TestListsWhileTheNodeRuns.
   `uncappedInspects`: TestInspectsCapped. `uncappedWatches`:
   TestWatchesCapped. `callUnbounded`: TestCall, its call still waiting
   after a minute. `longReasons`: TestExitReasons. The inspect
@@ -258,38 +264,42 @@ the caller the console names, or the console's target if it names none.
 ## I16 Each request has one last frame of its ID
 
 Each frame the node sends for a request has the request's ID. Each
-request it takes has one last frame, its answer or an End, after which
-the node sends no other of that ID for it, unless the stream ends first.
+request it takes has one last frame, its answer or an End, always an End
+for a list or a watch, after which the node sends no other of that ID for
+it, unless the stream ends first.
 A cancel ends the request it names, which still sends its last frame:
-once the node has taken the cancel, a watch sends no other first but the
-one it may be sending, however far behind the node's events it is.
+once the node has taken the cancel, a watch or a list sends no other first
+but the one it may be sending, however much it has left to send.
 A request with the ID of one running ends the stream, InvalidArgument,
 unless the node has stopped (I18).
 
 - **Enforced by:** `take`, which keeps the requests running by ID;
   `finish`, which takes an ID out of those running and sends its last
   frame under the send lock, so that no request of that ID taken after
-  sends first; `handler`, whose watch sends with its own ID, and, holding
-  the send lock, nothing once its request is cancelled
+  sends first; `streamed`, by which a watch or a list sends with its own
+  ID, and, holding the send lock, nothing once its request is cancelled
 - **Guards:** TestConsoleDuplicateIDEndsStream, TestConsoleRequestsCapped,
-  TestConsoleRequestsEnd, TestTunnelCancelStopsWatch, FuzzTunnel
+  TestConsoleRequestsEnd, TestTunnelCancelStopsList,
+  TestTunnelCancelStopsWatch, FuzzTunnel
 - **FuzzTunnel:** Answered, Ended, Cancelled, Duplicate
-- **Broken on purpose:** `crossedAnswers`, a watch's frames sent with the
-  ID of the request taken last: FuzzTunnel (Answered). `cancelIgnored`:
-  TestConsoleRequestsEnd, TestConsoleRequestsCapped,
-  TestTunnelCancelStopsWatch; FuzzTunnel (Cancelled). `duplicateTaken`, a request with a running request's ID
+- **Broken on purpose:** `crossedAnswers`, a watch's or a list's frames
+  sent with the ID of the request taken last: FuzzTunnel (Answered).
+  `cancelIgnored`: TestConsoleRequestsEnd, TestConsoleRequestsCapped,
+  TestTunnelCancelStopsList, TestTunnelCancelStopsWatch; FuzzTunnel
+  (Cancelled). `duplicateTaken`, a request with a running request's ID
   run: TestConsoleDuplicateIDEndsStream; FuzzTunnel, in a nil dereference
-  as the second of the two ends. `cancelUnchecked`, a watch's send blind
-  to its cancel: TestTunnelCancelStopsWatch.
+  as the second of the two ends. `cancelUnchecked`, a send blind to its
+  cancel: TestTunnelCancelStopsList, TestTunnelCancelStopsWatch.
 
 ## I17 What a console's stream costs is bounded
 
 A stream runs at most 64 requests at once, one more being
-ResourceExhausted; its watches and inspect calls count against the
-Inspector's `MaxWatches` and `MaxInspects`, and are released as they end.
+ResourceExhausted; its watches, inspect calls and lists count against the
+Inspector's `MaxWatches`, `MaxInspects` and `MaxLists`, and are released as
+they end.
 No frame the node sends is over 4 MiB, and one of 4 MiB goes as it is:
-an answer over it is ResourceExhausted in its place, and a watch ends
-so.
+an answer over it is ResourceExhausted in its place, and a watch or a list
+ends so.
 
 - **Enforced by:** `take`'s count of the requests running; the Inspector's
   semaphores, which its methods take on either transport; `sendLocked`'s
@@ -366,14 +376,36 @@ stream.
   `dialPastStop`, the dial blind to it: and `stoppedNodeDials`, a
   stopped node dialing: each failed TestConnectToReturns.
 
+## I20 A list is whole, or ends with an error
+
+A list that ends OK has sent every process that ran as it began, still runs
+as its turn comes, and matches, in PID order, or the first `limit` of them,
+`more` in its last response saying whether others match. One that has not
+ends with an error. Its first response alone holds the position, and each
+is read once the one before has been sent.
+
+- **Enforced by:** `list`, which ranges over the processes once and returns
+  the error of a response it could not send, and reads again the process
+  that the response had no room for; `streamed`, which ends a
+  cancelled request Canceled; `sendLocked`'s size check
+- **Builds on:** proc's `Node.All`
+- **Guards:** TestConsoleFramesTooLarge, TestListProcessesChunks,
+  TestListsWhileTheNodeRuns, TestTunnelCancelStopsList, FuzzTunnel
+- **FuzzTunnel:** Listed
+- **Broken on purpose:** `partAsWhole`, the error of a response that could
+  not be sent dropped: TestConsoleFramesTooLarge, TestListsWhileTheNodeRuns.
+  `limitIgnored`: TestListProcessesChunks. `heldOver`, a process read
+  before a response is sent and put into the next:
+  TestListsWhileTheNodeRuns.
+
 ## What this map leaves open
 
 - A watch that, once `Node.Stopped` has closed, returns before sending
   what the ring holds differs from `Watch` only when the last events and
   the close come while it waits, before it runs: no test makes that
   happen at will, and the stress run may.
-- `ListProcesses` takes proc's snapshot of every process, whatever its
-  page holds: the page bounds the answer, not the work.
+- A client that reads nothing of its list holds one of the `MaxLists` for
+  as long as its connection lasts.
 - The drain's barrier on `take`'s lock, before it waits for the requests
   running, and the watch's look at its cancel once it holds the send
   lock, each matter only when a goroutine waits on a mutex at one moment:

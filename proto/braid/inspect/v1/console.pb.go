@@ -265,8 +265,9 @@ func (*Cancel) Descriptor() ([]byte, []int) {
 }
 
 // FromNode is the node's Hello, or a frame of a request: its answer, a
-// watch's response, or its End. Each request has one last frame, its
-// answer or its End, unless the stream ends first, which ends it too.
+// response of a list or a watch, or its End. Each request has one last
+// frame, its answer or its End, unless the stream ends first, which ends it
+// too.
 type FromNode struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The request's ID; 0 for the Hello, which is the first frame, and
@@ -533,9 +534,10 @@ func (x *Hello) GetServer() *Server {
 }
 
 // End is how a request ended, as the Inspector's RPC would have: a gRPC
-// status code and its message. A watch ends with one; any request that
-// fails ends with one; one the node does not know is Unimplemented; one
-// over the requests a stream may run at once (64) is ResourceExhausted.
+// status code and its message. A list and a watch end with one, the list's
+// OK once it is whole; any request that fails ends with one; one the node
+// does not know is Unimplemented; one over the requests a stream may run at
+// once (64) is ResourceExhausted.
 type End struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          uint32                 `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`

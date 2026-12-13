@@ -123,7 +123,10 @@ passes the last position it saw and misses nothing the ring still holds
 (`position`). proc runs each hook once its snapshots show the change it
 reports (proc's I39). Every event the position covers is therefore in
 the snapshot, and a watch from that position sees every later change,
-some of which the snapshot may also show (I05).
+some of which the snapshot may also show (I05). A list reads its processes
+one after another, and a response once the one before has been sent, so a
+client that also watches keeps the exits it hears of until the next
+response, which may have been read before them, and no longer.
 
 A watch ends with its node. proc's `Node.Stopped` closes once the first
 `Stop` has returned, and after a `Stop` that returned nil no hook runs
@@ -161,19 +164,28 @@ sentinel whose text is its message: a handler whose error reads
 
 A node bounds what its Inspector costs it, whatever clients ask (I12):
 
-- At most `MaxWatches` watches and `MaxInspects` inspect calls run at
-  once. Each inspect call takes a turn on its process's goroutine,
-  between that process's messages. One more is ResourceExhausted: a
-  client that asks too much is refused rather than served at production
-  traffic's expense.
-- A page holds 1000 processes at most, an inspect call waits 10s at most,
-  and a call 30s at most.
+- At most `MaxWatches` watches, `MaxInspects` inspect calls and `MaxLists`
+  lists run at once. Each inspect call takes a turn on its process's
+  goroutine, between that process's messages. One more is
+  ResourceExhausted: a client that asks too much is refused rather than
+  served at production traffic's expense.
+- An inspect call waits 10s at most, and a call 30s at most.
 - An exit reason over 1 KiB is refused, and the caller's name and an
   error's text are cut to 1 KiB, since the ring keeps each.
 
-`ListProcesses` takes proc's snapshot of every process on each call: a
-page bounds the answer, not the work. A console that pages through a
-large node pays that snapshot once per page.
+`ListProcesses` is a stream, and not pages. A page would need a snapshot of
+every process, or of those after the last, for each request: at 1000 a page,
+a node of 100,000 processes was read 100 times over, in 2.2 s. A list goes
+once over the processes with proc's `Node.All`, which holds their IDs and
+reads each as its turn comes, so it costs the node one reading, and holds
+1.4 MB where a snapshot of them all is 28 MB. A client that reads slowly
+slows the list, and nothing else of the node. `MaxLists` bounds how many such
+clients hold IDs at once.
+
+A response has 1000 processes at most, and no more than 256 KiB, so that a
+watch's events on the same stream of a console wait for one response and not
+for the list. What breaks off a list, a limit of the transport or a process
+too large for a frame, is its error, never a shorter list (I20).
 
 ## Text on the wire
 

@@ -124,16 +124,29 @@ bug cursorOffByOne 'InOrder|GapHonest' $events 's/\t\t\tpos = from\.GetSequence\
 # A watch the node no longer holds the events of follows from the oldest
 # held, and says nothing of what it skipped.
 bug silentGap 'NoneMissed|GapFirst' $events 's/\t\t\tif err := send\(&inspectv1\.WatchResponse\{Kind: &inspectv1\.WatchResponse_Gap\{Gap: &inspectv1\.Gap\{Next: next\}\}\}\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n/\t\t\t_ = next\n/'
-# A snapshot is taken before its position is read.
-bug snapshotFirst - $server 's/\tresp := &inspectv1\.ListProcessesResponse\{Position: in\.position\(n\)\}\n(.*?)\tresp\.Time = timestamppb\.Now\(\)\n/\tresp := &inspectv1.ListProcessesResponse{}\n$1\tresp.Position = in.position(n)\n\tresp.Time = timestamppb.Now()\n/s'
+# A list begins before its position is read.
+bug snapshotFirst - $server 's/\{Position: in\.position\(n\)\}, 0, uint32\(0\)\n/{}, 0, uint32(0)\n\tfirst := chunk\n/; s/(\tfor p := range n\.All\(\) \{\n)/$1\t\tif first.Position == nil {\n\t\t\tfirst.Position = in.position(n)\n\t\t}\n/'
 # A hook waits for a watcher to take its event.
 bug blockingHook - $events 's/\tclose\(r\.grown\)\n\tr\.grown = make\(chan struct\{\}\)\n/\tr.mu.Unlock()\n\tr.grown <- struct{}{}\n\tr.mu.Lock()\n/'
 # An action runs without AllowActions.
 bug actionsByDefault - $actions 's/\tif !in\.actions \{/\tif false \&\& !in.actions {/'
 # A target on another node is looked up as one of this node.
 bug remoteTarget - $server 's/\t\tif pid\.Node != n\.ID\(\)\.Name \{/\t\tif false \&\& pid.Node != n.ID().Name {/'
-# ListProcesses answers every process that matches, whatever the limit.
-bug unboundedList - $server 's/\t\tif len\(resp\.Processes\) == limit \{/\t\tif false \&\& len(resp.Processes) == limit {/'
+# A list goes on past the limit its client gave.
+bug limitIgnored - $server 's/\t\tif listed == req\.GetLimit\(\)/\t\tif false \&\& listed == req.GetLimit()/'
+# A response of a list holds however many processes there are.
+bug unboundedList - $server 's/len\(chunk\.Processes\) == chunkProcesses \|\| //'
+# And however many bytes they take.
+bug unboundedBytes - $server 's/ \|\| size > 0 && size\+bytes > chunkBytes//'
+# A list reads every process as it begins, and holds them all.
+bug listHeld - $server 's/\tfor p := range n\.All\(\) \{/\tfor _, p := range n.Processes() {/'
+# The process that a response has no room for goes into the next as it was
+# before that response was sent.
+bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tbytes = proto\.Size\(info\)\n//s'
+# Lists at once are not capped.
+bug uncappedLists - $server 's/\tselect \{\n\tcase in\.lists <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.lists \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d lists run already", cap\(in\.lists\)\)\n\t\}\n//'
+# A list that could not send one of its responses ends as a whole one.
+bug partAsWhole - $server 's/\t\t\tif err := send\(chunk\); err != nil \{\n\t\t\t\treturn err\n/\t\t\tif err := send(chunk); err != nil {\n\t\t\t\treturn nil\n/; s/\treturn send\(chunk\)\n/\t_ = send(chunk)\n\treturn nil\n/'
 # Inspect calls at once are not capped.
 bug uncappedInspects - $server 's/\tselect \{\n\tcase in\.inspects <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.inspects \}\(\)\n\tdefault:\n\t\treturn nil, status\.Errorf\(codes\.ResourceExhausted, "inspect: %d inspect calls run already", cap\(in\.inspects\)\)\n\t\}\n//'
 # Watches at once are not capped.
@@ -160,7 +173,7 @@ bug callUnbounded - $actions 's/\tctx, cancel := context\.WithTimeout\(ctx, maxC
 bug rawText - $convert 's/\{ return strings\.ToValidUTF8\(s, "\\uFFFD"\) \}/{ return strings.Clone(s) }/'
 target=FuzzTunnel
 # A watch's frames go out under the ID of the request taken last.
-bug crossedAnswers Answered $tunnel 's/(\trunning map\[uint64\]context\.CancelFunc\n)/$1\tlatest  uint64\n/; s/(\tt\.running\[id\] = cancel\n)/$1\tt.latest = id\n/; s/return t\.sendLocked\(id, (&inspectv1\.FromNode\{Answer: &inspectv1\.FromNode_Watch)/t.mu.Lock()\n\t\t\t\tlatest := t.latest\n\t\t\t\tt.mu.Unlock()\n\t\t\t\treturn t.sendLocked(latest, $1/'
+bug crossedAnswers Answered $tunnel 's/(\trunning map\[uint64\]context\.CancelFunc\n)/$1\tlatest  uint64\n/; s/(\tt\.running\[id\] = cancel\n)/$1\tt.latest = id\n/; s/return t\.sendLocked\(id, answer\(resp\)\)/t.mu.Lock()\n\t\t\tlatest := t.latest\n\t\t\tt.mu.Unlock()\n\t\t\treturn t.sendLocked(latest, answer(resp))/'
 # A cancel ends no request.
 bug cancelIgnored Cancelled $tunnel 's/\t\tif running \{\n\t\t\tcancel\(\)\n\t\t\}\n//'
 # The waits before connecting again are drawn in whole seconds, so nodes

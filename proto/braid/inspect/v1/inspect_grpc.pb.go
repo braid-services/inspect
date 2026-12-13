@@ -42,10 +42,11 @@ const (
 type InspectorClient interface {
 	// GetNode is the node's snapshot, with what this Inspector serves.
 	GetNode(ctx context.Context, in *GetNodeRequest, opts ...grpc.CallOption) (*GetNodeResponse, error)
-	// ListProcesses lists the node's processes in PID order, a page at a
-	// time. Each call snapshots every process of the node, whatever its page
-	// holds.
-	ListProcesses(ctx context.Context, in *ListProcessesRequest, opts ...grpc.CallOption) (*ListProcessesResponse, error)
+	// ListProcesses streams the processes that run as it is called, in PID
+	// order, some in each response. Each process is read as its turn comes,
+	// and one that has exited by then is left out. The list is whole only once
+	// the stream has ended OK.
+	ListProcesses(ctx context.Context, in *ListProcessesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListProcessesResponse], error)
 	// GetProcess is a process's snapshot and, if asked, what it says of
 	// itself (proc.WithInspect), produced on its own goroutine.
 	GetProcess(ctx context.Context, in *GetProcessRequest, opts ...grpc.CallOption) (*GetProcessResponse, error)
@@ -86,15 +87,24 @@ func (c *inspectorClient) GetNode(ctx context.Context, in *GetNodeRequest, opts 
 	return out, nil
 }
 
-func (c *inspectorClient) ListProcesses(ctx context.Context, in *ListProcessesRequest, opts ...grpc.CallOption) (*ListProcessesResponse, error) {
+func (c *inspectorClient) ListProcesses(ctx context.Context, in *ListProcessesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListProcessesResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListProcessesResponse)
-	err := c.cc.Invoke(ctx, Inspector_ListProcesses_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Inspector_ServiceDesc.Streams[0], Inspector_ListProcesses_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[ListProcessesRequest, ListProcessesResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Inspector_ListProcessesClient = grpc.ServerStreamingClient[ListProcessesResponse]
 
 func (c *inspectorClient) GetProcess(ctx context.Context, in *GetProcessRequest, opts ...grpc.CallOption) (*GetProcessResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -138,7 +148,7 @@ func (c *inspectorClient) Exit(ctx context.Context, in *ExitRequest, opts ...grp
 
 func (c *inspectorClient) Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Inspector_ServiceDesc.Streams[0], Inspector_Watch_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &Inspector_ServiceDesc.Streams[1], Inspector_Watch_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -165,10 +175,11 @@ type Inspector_WatchClient = grpc.ServerStreamingClient[WatchResponse]
 type InspectorServer interface {
 	// GetNode is the node's snapshot, with what this Inspector serves.
 	GetNode(context.Context, *GetNodeRequest) (*GetNodeResponse, error)
-	// ListProcesses lists the node's processes in PID order, a page at a
-	// time. Each call snapshots every process of the node, whatever its page
-	// holds.
-	ListProcesses(context.Context, *ListProcessesRequest) (*ListProcessesResponse, error)
+	// ListProcesses streams the processes that run as it is called, in PID
+	// order, some in each response. Each process is read as its turn comes,
+	// and one that has exited by then is left out. The list is whole only once
+	// the stream has ended OK.
+	ListProcesses(*ListProcessesRequest, grpc.ServerStreamingServer[ListProcessesResponse]) error
 	// GetProcess is a process's snapshot and, if asked, what it says of
 	// itself (proc.WithInspect), produced on its own goroutine.
 	GetProcess(context.Context, *GetProcessRequest) (*GetProcessResponse, error)
@@ -202,8 +213,8 @@ type UnimplementedInspectorServer struct{}
 func (UnimplementedInspectorServer) GetNode(context.Context, *GetNodeRequest) (*GetNodeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetNode not implemented")
 }
-func (UnimplementedInspectorServer) ListProcesses(context.Context, *ListProcessesRequest) (*ListProcessesResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListProcesses not implemented")
+func (UnimplementedInspectorServer) ListProcesses(*ListProcessesRequest, grpc.ServerStreamingServer[ListProcessesResponse]) error {
+	return status.Error(codes.Unimplemented, "method ListProcesses not implemented")
 }
 func (UnimplementedInspectorServer) GetProcess(context.Context, *GetProcessRequest) (*GetProcessResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetProcess not implemented")
@@ -259,23 +270,16 @@ func _Inspector_GetNode_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Inspector_ListProcesses_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListProcessesRequest)
-	if err := dec(in); err != nil {
-		return nil, err
+func _Inspector_ListProcesses_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ListProcessesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
 	}
-	if interceptor == nil {
-		return srv.(InspectorServer).ListProcesses(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Inspector_ListProcesses_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(InspectorServer).ListProcesses(ctx, req.(*ListProcessesRequest))
-	}
-	return interceptor(ctx, in, info, handler)
+	return srv.(InspectorServer).ListProcesses(m, &grpc.GenericServerStream[ListProcessesRequest, ListProcessesResponse]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Inspector_ListProcessesServer = grpc.ServerStreamingServer[ListProcessesResponse]
 
 func _Inspector_GetProcess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetProcessRequest)
@@ -372,10 +376,6 @@ var Inspector_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Inspector_GetNode_Handler,
 		},
 		{
-			MethodName: "ListProcesses",
-			Handler:    _Inspector_ListProcesses_Handler,
-		},
-		{
 			MethodName: "GetProcess",
 			Handler:    _Inspector_GetProcess_Handler,
 		},
@@ -393,6 +393,11 @@ var Inspector_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ListProcesses",
+			Handler:       _Inspector_ListProcesses_Handler,
+			ServerStreams: true,
+		},
 		{
 			StreamName:    "Watch",
 			Handler:       _Inspector_Watch_Handler,

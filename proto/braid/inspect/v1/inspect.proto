@@ -18,10 +18,11 @@ option go_package = "braid.services/inspect/proto/braid/inspect/v1;inspectv1";
 service Inspector {
   // GetNode is the node's snapshot, with what this Inspector serves.
   rpc GetNode(GetNodeRequest) returns (GetNodeResponse);
-  // ListProcesses lists the node's processes in PID order, a page at a
-  // time. Each call snapshots every process of the node, whatever its page
-  // holds.
-  rpc ListProcesses(ListProcessesRequest) returns (ListProcessesResponse);
+  // ListProcesses streams the processes that run as it is called, in PID
+  // order, some in each response. Each process is read as its turn comes,
+  // and one that has exited by then is left out. The list is whole only once
+  // the stream has ended OK.
+  rpc ListProcesses(ListProcessesRequest) returns (stream ListProcessesResponse);
   // GetProcess is a process's snapshot and, if asked, what it says of
   // itself (proc.WithInspect), produced on its own goroutine.
   rpc GetProcess(GetProcessRequest) returns (GetProcessResponse);
@@ -117,9 +118,10 @@ message Server {
   bool actions = 3;
   // How many of its latest events the node keeps for Watch.
   uint32 events_kept = 4;
-  // How many watches, and inspect calls, may run at once.
+  // How many watches, inspect calls and lists may run at once.
   uint32 max_watches = 5;
   uint32 max_inspects = 6;
+  uint32 max_lists = 7;
 }
 
 enum ProcessState {
@@ -203,18 +205,23 @@ message ListProcessesRequest {
   ProcessState state = 3;
   // Only processes whose mailbox holds at least this many items.
   uint32 min_mailbox = 4;
-  // Only processes whose PID's id is larger: the last of the page before.
-  uint64 after = 5;
-  // At most this many; 0, or more than 1000, is 1000.
+  reserved 5;
+  // At most this many, the first of them; 0 is every one.
   uint32 limit = 6;
 }
 
+// ListProcessesResponse is a part of the list: at most 1000 processes, and
+// 256 KiB unless one alone takes more. A list of none is one response. Each
+// is read once the one before has been sent.
 message ListProcessesResponse {
   repeated ProcessInfo processes = 1;
-  // Whether more processes match, after the last of this page.
+  // In the last response, whether more processes match than the limit.
   bool more = 2;
-  // As GetNodeResponse's.
+  // In the first response: the last event before the list began. A watch
+  // from it sees every change the list does not show, and perhaps some it
+  // does: an exit may come before the next response, which shows its process.
   Position position = 3;
+  // The node's clock once it had read these processes.
   google.protobuf.Timestamp time = 4;
 }
 

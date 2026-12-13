@@ -1,6 +1,8 @@
 package inspect_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -48,7 +50,7 @@ func TestGetNode(t *testing.T) {
 			t.Fatalf("links %v", links)
 		}
 		s := resp.GetServer()
-		if s.GetActions() || s.GetEventsKept() != 4096 || s.GetMaxWatches() != 16 || s.GetMaxInspects() != 8 || s.GetVersion() == "" || s.GetProcVersion() == "" {
+		if s.GetActions() || s.GetEventsKept() != 4096 || s.GetMaxWatches() != 16 || s.GetMaxInspects() != 8 || s.GetMaxLists() != 4 || s.GetVersion() == "" || s.GetProcVersion() == "" {
 			t.Fatalf("server %v", s)
 		}
 		// a's events so far: wa's spawn, b's link coming up.
@@ -65,12 +67,13 @@ func TestGetNode(t *testing.T) {
 
 func TestServerOptions(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		opts := []inspect.Option{inspect.AllowActions(), inspect.KeepEvents(3), inspect.MaxWatches(2), inspect.MaxInspects(1),
-			inspect.KeepEvents(0), inspect.MaxWatches(0), inspect.MaxInspects(0), inspect.KeepEvents(-1), inspect.MaxWatches(-1), inspect.MaxInspects(-1),
+		opts := []inspect.Option{inspect.AllowActions(), inspect.KeepEvents(3), inspect.MaxWatches(2), inspect.MaxInspects(1), inspect.MaxLists(3),
+			inspect.KeepEvents(0), inspect.MaxWatches(0), inspect.MaxInspects(0), inspect.MaxLists(0),
+			inspect.KeepEvents(-1), inspect.MaxWatches(-1), inspect.MaxInspects(-1), inspect.MaxLists(-1),
 			inspect.WithCaller(nil), inspect.WithLogger(nil)} // ignored
 		c := cluster(t, opts, nil, "a")
 		resp, err := client(c, "a").GetNode(t.Context(), &inspectv1.GetNodeRequest{})
-		if s := resp.GetServer(); err != nil || !s.GetActions() || s.GetEventsKept() != 3 || s.GetMaxWatches() != 2 || s.GetMaxInspects() != 1 {
+		if s := resp.GetServer(); err != nil || !s.GetActions() || s.GetEventsKept() != 3 || s.GetMaxWatches() != 2 || s.GetMaxInspects() != 1 || s.GetMaxLists() != 3 {
 			t.Fatalf("%v %v", s, err)
 		}
 	})
@@ -132,16 +135,12 @@ func TestListProcessesFilters(t *testing.T) {
 			{"combined", &inspectv1.ListProcessesRequest{Label: "bill", MinMailbox: 1}, 0},
 		}
 		for _, tc := range cases {
-			resp, err := a.ListProcesses(t.Context(), tc.req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := len(resp.GetProcesses()); got != tc.want || resp.GetMore() {
-				t.Errorf("%s: got %d (more %v), want %d", tc.name, got, resp.GetMore(), tc.want)
+			if got, in := list(t, a, tc.req); len(got) != tc.want || len(in) != 1 || in[0].GetMore() {
+				t.Errorf("%s: got %d, want %d, in %v", tc.name, len(got), tc.want, in)
 			}
 		}
-		resp, _ := a.ListProcesses(t.Context(), &inspectv1.ListProcessesRequest{MinMailbox: 2})
-		p := resp.GetProcesses()[0]
+		ps, in := list(t, a, &inspectv1.ListProcessesRequest{MinMailbox: 2})
+		p, resp := ps[0], in[0]
 		if proc.PIDFromProto(p.GetPid()) != busy.PID() || p.GetMailbox().GetDepth() != 2 || p.GetMailbox().GetLimit() != 8 ||
 			p.GetMailbox().GetOldestAge().AsDuration() <= 0 || p.GetState() != inspectv1.ProcessState_PROCESS_STATE_RUNNING ||
 			p.GetLabel() != "order" || p.GetName() != "orders-busy" || p.GetType() == "" || p.GetReceived() != 1 ||
@@ -154,49 +153,130 @@ func TestListProcessesFilters(t *testing.T) {
 	})
 }
 
-// ListProcesses answers a page at a time, in PID order, from after the last
-// of the page before; no page holds more than 1000.
-// Guards I12.
-func TestListProcessesPages(t *testing.T) {
+// A list has every process that matches, in PID order, in responses of at
+// most 1000, the first with the position, and stops at the limit.
+// Guards I12, I20.
+func TestListProcessesChunks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := cluster(t, nil, nil, "a")
 		n := c.Node("a")
 		var pids []uint64
-		for range 1001 {
+		for range 2001 {
 			w, err := n.Spawn(waiting, proc.WithLabel("w"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			pids = append(pids, w.PID().ID)
 		}
-		a := client(c, "a")
-		page := func(after uint64, limit uint32) ([]uint64, bool) {
-			t.Helper()
-			resp, err := a.ListProcesses(t.Context(), &inspectv1.ListProcessesRequest{Label: "w", After: after, Limit: limit})
+		for _, tc := range []struct {
+			limit uint32
+			sizes []int
+			more  bool
+		}{
+			{0, []int{1000, 1000, 1}, false},
+			{2, []int{2}, true},
+			{1000, []int{1000}, true},
+			{1500, []int{1000, 500}, true},
+			{2001, []int{1000, 1000, 1}, false},
+			{5000, []int{1000, 1000, 1}, false},
+		} {
+			ps, in := list(t, client(c, "a"), &inspectv1.ListProcessesRequest{Label: "w", Limit: tc.limit})
+			var got []uint64
+			for _, p := range ps {
+				got = append(got, p.GetPid().GetId())
+			}
+			var sizes []int
+			for i, r := range in {
+				sizes = append(sizes, len(r.GetProcesses()))
+				if (r.GetPosition() != nil) != (i == 0) || r.GetTime() == nil || r.GetMore() != (tc.more && i == len(in)-1) {
+					t.Fatalf("limit %d: response %d of %d at %v, %v, more %v", tc.limit, i, len(in), r.GetPosition(), r.GetTime(), r.GetMore())
+				}
+			}
+			if !slices.Equal(got, pids[:len(got)]) || !slices.Equal(sizes, tc.sizes) {
+				t.Fatalf("limit %d: %d processes in responses of %v, want %v", tc.limit, len(got), sizes, tc.sizes)
+			}
+		}
+	})
+}
+
+// A response takes at most 256 KiB, unless one process alone takes more.
+// Guards I12.
+func TestListProcessesChunkBytes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := cluster(t, nil, nil, "a")
+		for _, size := range []int{100 << 10, 100 << 10, 100 << 10, 300 << 10, 300 << 10, 1 << 10, 1 << 10} {
+			if _, err := c.Node("a").Spawn(waiting, proc.WithLabel(strings.Repeat("w", size))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ps, in := list(t, client(c, "a"), &inspectv1.ListProcessesRequest{})
+		var sizes []int
+		for _, r := range in {
+			sizes = append(sizes, len(r.GetProcesses()))
+		}
+		if want := []int{2, 1, 1, 1, 2}; len(ps) != 7 || !slices.Equal(sizes, want) {
+			t.Fatalf("%d processes in responses of %v, want %v", len(ps), sizes, want)
+		}
+	})
+}
+
+// A list reads a process as its turn comes: one that exits before is left
+// out, and one spawned meanwhile is in the events alone, whose position the
+// list gives. A client that has not read it holds one of the lists that may
+// run at once, until it has, or has gone.
+// Guards I05, I12, I20.
+func TestListsWhileTheNodeRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, in := solo(t, inspect.MaxLists(2))
+		var ws []proc.Addr[*wrapperspb.Int64Value]
+		for range 1500 {
+			w, err := n.Spawn(waiting)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []uint64
-			for _, p := range resp.GetProcesses() {
-				got = append(got, p.GetPid().GetId())
+			ws = append(ws, w)
+		}
+		slow, done := listDirect(t.Context(), in, &inspectv1.ListProcessesRequest{}, 0)
+		ctx, cancel := context.WithCancel(t.Context())
+		_, gone := listDirect(ctx, in, &inspectv1.ListProcessesRequest{}, 0)
+		synctest.Wait()
+		refused := func() error {
+			_, done := listDirect(t.Context(), in, &inspectv1.ListProcessesRequest{Limit: 1}, 1)
+			return <-done
+		}
+		says(t, refused(), codes.ResourceExhausted, "2 lists run already")
+		cancel()
+		if err := <-gone; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if err := refused(); err != nil {
+			t.Fatalf("with one list gone: %v", err)
+		}
+
+		// The first response is read, and waits to be sent.
+		for _, i := range []int{10, 1000, 1200} { // 1000 is the next response's first
+			if err := n.Exit(t.Context(), ws[i].PID(), "done"); err != nil {
+				t.Fatal(err)
 			}
-			return got, resp.GetMore()
 		}
-		got, more := page(0, 2)
-		if !slices.Equal(got, pids[:2]) || !more {
-			t.Fatalf("first page %v %v", got, more)
+		spawn(t, n, 1)
+		_ = ws[1300].Send(t.Context(), n, ping(1))
+		synctest.Wait()
+		first, second := <-slow.sent, <-slow.sent
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
-		got, more = page(pids[1], 2)
-		if !slices.Equal(got, pids[2:4]) || !more {
-			t.Fatalf("second page %v %v", got, more)
+		if first.GetPosition().GetSequence() != 1500 || len(first.GetProcesses()) != 1000 || len(second.GetProcesses()) != 498 {
+			t.Fatalf("%d and %d processes, from %v", len(first.GetProcesses()), len(second.GetProcesses()), first.GetPosition())
 		}
-		got, more = page(pids[998], 2)
-		if !slices.Equal(got, pids[999:]) || more {
-			t.Fatalf("last page %v %v", got, more)
-		}
-		for _, limit := range []uint32{0, 1000, 5000} {
-			if got, more := page(0, limit); !slices.Equal(got, pids[:1000]) || !more {
-				t.Fatalf("limit %d: %d, more %v", limit, len(got), more)
+		for _, p := range second.GetProcesses() {
+			switch id := p.GetPid().GetId(); {
+			case id == ws[1000].PID().ID, id == ws[1200].PID().ID:
+				t.Fatal("a process that has exited before its turn is listed")
+			case id == ws[1300].PID().ID && p.GetReceived() != 1:
+				t.Fatalf("a process was read before its turn: %v", p)
+			case id > ws[1499].PID().ID:
+				t.Fatal("a process spawned since the list began is listed")
 			}
 		}
 	})

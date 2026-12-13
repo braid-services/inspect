@@ -101,7 +101,7 @@ each minute, which a gRPC server takes once its
 | RPC | Answers |
 | --- | --- |
 | `GetNode` | The node: its ID, process count, totals, links and members. Also what this Inspector serves: its version and proc's, whether actions are allowed, the ring's size and the caps |
-| `ListProcesses` | The node's processes in PID order, filtered by name, label, state or mailbox depth, a page at a time (`after` is the last PID's ID of the page before) |
+| `ListProcesses` | The node's processes in PID order, filtered by name, label, state or mailbox depth, in a stream of responses. The list is whole once the stream ends OK. `limit`, if set, is how many to send at most, and `more` in the last response says that others match |
 | `GetProcess` | One process, by PID or name. Ask for `inspect` to get its `proc.WithInspect` map too. The process makes the map on its own goroutine, between messages; `inspect_error` says why the map is empty, when it is |
 | `Send`, `Call`, `Exit` | Actions on a process, if allowed (below) |
 | `Watch` | The node's events as they happen, from where the client asks |
@@ -123,9 +123,12 @@ when the position is too old, when the watch falls behind, or when the
 position is of an earlier incarnation, as after a restart. A client
 reads a snapshot again after a gap.
 
-`GetNode` and `ListProcesses` return the position read before their
-snapshot. A watch from it misses no change the snapshot does not show,
-and may repeat some that it does. A watch ends once the node has
+`GetNode`, and the first response of `ListProcesses`, hold the position
+read before their snapshot. A watch from it misses no change the snapshot
+does not show, and may repeat some that it does. The processes of a list
+are read one after another, each response once the one before has been
+sent, so an exit can reach a client before the next response, which still
+shows its process. A watch ends once the node has
 stopped, with Unavailable, after the node's last event.
 
 ## Actions
@@ -158,12 +161,14 @@ A client gets a refusal, never service at production traffic's expense:
 
 - The hooks only add to the ring: constant time, never waiting for a
   watcher. The ring's memory does not grow with watchers.
-- At most 16 watches at once (`MaxWatches`) and 8 inspect calls
-  (`MaxInspects`); one more is ResourceExhausted.
-- A page holds at most 1000 processes. An inspect call waits 1s by
-  default and 10s at most; a call waits 30s at most.
-- `ListProcesses` snapshots every process of the node on each call,
-  whatever its page holds.
+- At most 16 watches at once (`MaxWatches`), 8 inspect calls
+  (`MaxInspects`) and 4 lists (`MaxLists`); one more is ResourceExhausted.
+- An inspect call waits 1s by default and 10s at most; a call waits 30s at
+  most.
+- A list reads each process once. While its client reads, it holds the
+  processes' IDs, 8 bytes each, and one response, of at most 1000 processes
+  and 256 KiB unless one process alone takes more. A node of 100,000
+  processes lists them in 80 ms of one core, on an M3 Max.
 - A console's stream runs at most 64 requests at once; one more is
   ResourceExhausted. Its watches and inspect calls count against the
   same caps as the port's. No frame is over 4 MiB, the most a gRPC

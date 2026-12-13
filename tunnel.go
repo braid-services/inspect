@@ -279,7 +279,7 @@ func (t *tunnel) handler(id uint64, f *inspectv1.ToNode) func(context.Context) *
 			return &inspectv1.FromNode{Answer: &inspectv1.FromNode_GetNode{GetNode: a}}
 		})
 	case *inspectv1.ToNode_ListProcesses:
-		return unary(in.ListProcesses, r.ListProcesses, func(a *inspectv1.ListProcessesResponse) *inspectv1.FromNode {
+		return streamed(t, id, in.list, r.ListProcesses, func(a *inspectv1.ListProcessesResponse) *inspectv1.FromNode {
 			return &inspectv1.FromNode{Answer: &inspectv1.FromNode_ListProcesses{ListProcesses: a}}
 		})
 	case *inspectv1.ToNode_GetProcess:
@@ -299,20 +299,9 @@ func (t *tunnel) handler(id uint64, f *inspectv1.ToNode) func(context.Context) *
 			return &inspectv1.FromNode{Answer: &inspectv1.FromNode_Exit{Exit: a}}
 		})
 	case *inspectv1.ToNode_Watch:
-		return func(ctx context.Context) *inspectv1.FromNode {
-			err := in.watch(ctx, r.Watch, func(w *inspectv1.WatchResponse) error {
-				t.send.Lock()
-				defer t.send.Unlock()
-				if err := ctx.Err(); err != nil { // cancelled, however far behind
-					return status.FromContextError(err).Err()
-				}
-				return t.sendLocked(id, &inspectv1.FromNode{Answer: &inspectv1.FromNode_Watch{Watch: w}})
-			})
-			if err == nil { // the request was cancelled, or the stream ended
-				err = status.FromContextError(ctx.Err()).Err()
-			}
-			return end(err)
-		}
+		return streamed(t, id, in.watch, r.Watch, func(a *inspectv1.WatchResponse) *inspectv1.FromNode {
+			return &inspectv1.FromNode{Answer: &inspectv1.FromNode_Watch{Watch: a}}
+		})
 	}
 	return nil
 }
@@ -325,6 +314,25 @@ func unary[Req, Resp any](rpc func(context.Context, Req) (Resp, error), req Req,
 			return end(err)
 		}
 		return answer(resp)
+	}
+}
+
+// streamed is what answers a request of a streaming RPC, of ID id: it sends a
+// frame of each response, and returns the End.
+func streamed[Req, Resp any](t *tunnel, id uint64, rpc func(context.Context, Req, func(Resp) error) error, req Req, answer func(Resp) *inspectv1.FromNode) func(context.Context) *inspectv1.FromNode {
+	return func(ctx context.Context) *inspectv1.FromNode {
+		err := rpc(ctx, req, func(resp Resp) error {
+			t.send.Lock()
+			defer t.send.Unlock()
+			if err := ctx.Err(); err != nil { // cancelled, however far behind
+				return status.FromContextError(err).Err()
+			}
+			return t.sendLocked(id, answer(resp))
+		})
+		if err == nil && ctx.Err() != nil { // a watch whose request was cancelled, or whose stream ended
+			err = status.FromContextError(ctx.Err()).Err()
+		}
+		return end(err)
 	}
 }
 
@@ -351,15 +359,15 @@ func (t *tunnel) sendFrame(id uint64, f *inspectv1.FromNode) error {
 	return t.sendLocked(id, f)
 }
 
-// errFrameTooLarge is a frame over maxFrame, which a watch ends with, and
-// which a request's last frame is sent as in its place.
+// errFrameTooLarge is a frame over maxFrame, which a list or a watch ends
+// with, and which a request's last frame is sent as in its place.
 var errFrameTooLarge = status.Errorf(codes.ResourceExhausted, "inspect: a frame over %d bytes", maxFrame)
 
 // sendLocked sends f as a frame of the request id, unless it is too large.
 func (t *tunnel) sendLocked(id uint64, f *inspectv1.FromNode) error {
 	f.Id = id
 	if proto.Size(f) > maxFrame {
-		if f.GetWatch() != nil {
+		if f.GetWatch() != nil || f.GetListProcesses() != nil {
 			return errFrameTooLarge
 		}
 		f = end(errFrameTooLarge)

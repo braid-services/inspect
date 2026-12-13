@@ -267,10 +267,11 @@ func TestConsoleReadsEachNode(t *testing.T) {
 			if g := ns.answer(t, getNode()).GetGetNode(); g.GetNode().GetId().GetName() != name || g.GetServer().GetMaxWatches() == 0 {
 				t.Fatalf("%s: %v", name, g)
 			}
-			list := ns.answer(t, &inspectv1.ToNode{Request: &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{Label: "w"}}}).GetListProcesses()
-			if len(list.GetProcesses()) != 1 || proc.PIDFromProto(list.GetProcesses()[0].GetPid()) != w.PID() {
-				t.Fatalf("%s lists %v", name, list)
+			lists := ns.ask(t, &inspectv1.ToNode{Request: &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{Label: "w"}}})
+			if ps := next(t, lists).GetListProcesses().GetProcesses(); len(ps) != 1 || proc.PIDFromProto(ps[0].GetPid()) != w.PID() {
+				t.Fatalf("%s lists %v", name, ps)
 			}
+			ended(t, next(t, lists), codes.OK, "")
 			p := ns.answer(t, &inspectv1.ToNode{Request: &inspectv1.ToNode_GetProcess{GetProcess: &inspectv1.GetProcessRequest{Target: byPID(w.PID())}}}).GetGetProcess()
 			if proc.PIDFromProto(p.GetProcess().GetPid()) != w.PID() {
 				t.Fatalf("%s: %v", name, p)
@@ -623,8 +624,8 @@ func TestConsoleDuplicateIDEndsStream(t *testing.T) {
 }
 
 // A frame over what a console takes is not sent: an answer's request ends
-// with ResourceExhausted in its place, and so does a watch.
-// Guards I17.
+// with ResourceExhausted in its place, and so does a watch, or a list.
+// Guards I17, I20.
 func TestConsoleFramesTooLarge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		con := newConsole(t)
@@ -649,6 +650,12 @@ func TestConsoleFramesTooLarge(t *testing.T) {
 		if len(got) != 0 {
 			t.Fatalf("the watch sent after its End: %v", <-got)
 		}
+
+		lists := ns.ask(t, &inspectv1.ToNode{Request: &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{}}})
+		if ps := next(t, lists).GetListProcesses().GetProcesses(); len(ps) != 1 {
+			t.Fatalf("%d processes before the large one, want 1", len(ps))
+		}
+		ended(t, next(t, lists), codes.ResourceExhausted, "a frame over")
 	})
 }
 

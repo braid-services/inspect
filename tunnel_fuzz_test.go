@@ -128,7 +128,7 @@ func silent(p *proc.Process[*wrapperspb.Int64Value]) error {
 // stream. It checks what the node sent against the promises of the
 // tunnel, and fails with the promises broken, as a quoted list of
 // "Name: how".
-// Guards I15, I16, I17, I18.
+// Guards I15, I16, I17, I18, I20.
 func FuzzTunnel(f *testing.F) {
 	f.Add([]byte{0, 0, 1, 0, 0, 6, 4, 1})
 	f.Add([]byte{0, 0, 1, 0, 0, 6, 0, 6, 1, 0, 0, 6, 3, 1, 1, 0, 0, 1, 4, 1, 0, 1, 0, 6, 4, 1})
@@ -244,8 +244,8 @@ func tunnelScenario(t *testing.T, o ops) {
 	}
 	final, _ := checkTunnel(s.entries(), served, true)
 	broken = append(broken, final...)
-	if len(in.watches)+len(in.inspects) > 0 {
-		broken = append(broken, fmt.Sprintf("Released: %d watches and %d inspect calls still held", len(in.watches), len(in.inspects)))
+	if len(in.watches)+len(in.inspects)+len(in.lists) > 0 {
+		broken = append(broken, fmt.Sprintf("Released: %d watches, %d inspect calls and %d lists still held", len(in.watches), len(in.inspects), len(in.lists)))
 	}
 	if len(broken) > 0 {
 		t.Fatalf("%d frames: %q", len(s.entries()), broken)
@@ -348,12 +348,18 @@ func checkTunnel(log []entry, served error, final bool) (broken, cancelledOpen [
 		if !answers(r.f, g) {
 			broken = append(broken, fmt.Sprintf("Answered: frame %d, a %T, to request %d, %T", i, g.GetAnswer(), g.GetId(), r.f.GetRequest()))
 		}
-		if g.GetWatch() != nil {
+		if g.GetWatch() != nil || g.GetListProcesses() != nil {
+			if l := g.GetListProcesses(); l != nil && (l.GetPosition() != nil) != (r.frames == 0) {
+				broken = append(broken, fmt.Sprintf("Listed: response %d of list %d, at %v", r.frames, g.GetId(), l.GetPosition()))
+			}
 			r.frames++
 			continue
 		}
 		delete(open, g.GetId())
 		end := g.GetEnd()
+		if r.f.GetListProcesses() != nil && codes.Code(end.GetCode()) == codes.OK && r.frames == 0 {
+			broken = append(broken, fmt.Sprintf("Listed: list %d ended OK with no response", g.GetId()))
+		}
 		refused := r.frames == 0 && end != nil && (codes.Code(end.GetCode()) == codes.ResourceExhausted || codes.Code(end.GetCode()) == codes.Unimplemented)
 		if forCap := strings.Contains(end.GetMessage(), "requests run already"); r.full && !refused || !r.full && forCap {
 			broken = append(broken, fmt.Sprintf("Bounded: request %d, read with %d running (full %v), ended %v", g.GetId(), maxRequests, r.full, end))

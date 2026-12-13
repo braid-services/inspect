@@ -206,6 +206,36 @@ func TestTunnelCancelStopsWatch(t *testing.T) {
 	})
 }
 
+// A cancelled list sends no frame more than the one it was sending, and does
+// not end as a whole one.
+// Guards I16, I20.
+func TestTunnelCancelStopsList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New(WithLogger(slog.New(slog.DiscardHandler)))
+		n, s, _ := served(t, in)
+		for range 2*chunkProcesses + 1 {
+			if _, err := n.Spawn(silent); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.holding.Store(true)
+		push := func(f *inspectv1.ToNode) {
+			s.push <- f
+			synctest.Wait()
+		}
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{}}})
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_Cancel{Cancel: &inspectv1.Cancel{}}})
+		s.holding.Store(false)
+		close(s.release)
+		synctest.Wait()
+		log := s.entries()
+		last := log[len(log)-1].sent.GetEnd()
+		if len(log) != 5 || len(log[3].sent.GetListProcesses().GetProcesses()) != chunkProcesses || codes.Code(last.GetCode()) != codes.Canceled {
+			t.Fatalf("after a cancel, %d entries in the log, the last %v", len(log), last)
+		}
+	})
+}
+
 // A frame of maxFrame bytes is sent as it is, and one a byte longer is
 // sent as ResourceExhausted, gRPC taking no message over maxFrame.
 // Guards I17.

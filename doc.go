@@ -25,7 +25,7 @@
 // it skips any the node no longer holds. Send, Call and Exit are refused
 // unless AllowActions allows them, and each is logged on the node with its
 // caller (WithCaller). What clients cost the node is bounded: KeepEvents,
-// MaxWatches, MaxInspects, and caps on pages and waits.
+// MaxWatches, MaxInspects, MaxLists, and caps on waits.
 //
 // Until 1.0 a minor release may change the API and the wire; [CHANGES.md]
 // says how to move.

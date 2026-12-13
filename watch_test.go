@@ -37,17 +37,17 @@ func solo(t *testing.T, opts ...inspect.Option) (*proc.Node, *inspect.Inspector)
 	return n, in
 }
 
-// stream is a Watch's server stream: Send passes each response to sent, or
-// fails with err.
-type stream struct {
+// stream is the server's stream of a Watch or a list: Send passes each
+// response to sent, or fails with err.
+type stream[R any] struct {
 	grpc.ServerStream
 	ctx  context.Context
-	sent chan *inspectv1.WatchResponse
+	sent chan R
 	err  error
 }
 
-func (s *stream) Context() context.Context { return s.ctx }
-func (s *stream) Send(r *inspectv1.WatchResponse) error {
+func (s *stream[R]) Context() context.Context { return s.ctx }
+func (s *stream[R]) Send(r R) error {
 	if s.err != nil {
 		return s.err
 	}
@@ -61,9 +61,16 @@ func (s *stream) Send(r *inspectv1.WatchResponse) error {
 
 // watchDirect runs in's Watch on a stream that buffers n responses, and
 // returns the stream and the channel Watch's error comes on.
-func watchDirect(ctx context.Context, in *inspect.Inspector, req *inspectv1.WatchRequest, n int) (*stream, <-chan error) {
-	s, done := &stream{ctx: ctx, sent: make(chan *inspectv1.WatchResponse, n)}, make(chan error, 1)
+func watchDirect(ctx context.Context, in *inspect.Inspector, req *inspectv1.WatchRequest, n int) (*stream[*inspectv1.WatchResponse], <-chan error) {
+	s, done := &stream[*inspectv1.WatchResponse]{ctx: ctx, sent: make(chan *inspectv1.WatchResponse, n)}, make(chan error, 1)
 	go func() { done <- in.Watch(req, s) }()
+	return s, done
+}
+
+// listDirect is watchDirect for a list.
+func listDirect(ctx context.Context, in *inspect.Inspector, req *inspectv1.ListProcessesRequest, n int) (*stream[*inspectv1.ListProcessesResponse], <-chan error) {
+	s, done := &stream[*inspectv1.ListProcessesResponse]{ctx: ctx, sent: make(chan *inspectv1.ListProcessesResponse, n)}, make(chan error, 1)
+	go func() { done <- in.ListProcesses(req, s) }()
 	return s, done
 }
 
@@ -134,7 +141,7 @@ func TestWatchFrom(t *testing.T) {
 		// Another incarnation's position: everything it knew is gone.
 		check(from(inc-1, 5), fmt.Sprintf("gap→%d:3", inc), "#3", "#4", "#5", "#6")
 
-		err := in.Watch(from(inc, 7), &stream{ctx: t.Context()})
+		err := in.Watch(from(inc, 7), &stream[*inspectv1.WatchResponse]{ctx: t.Context()})
 		code(t, err, codes.InvalidArgument)
 
 		// No position: from the next event.
@@ -390,7 +397,7 @@ func TestWatchEndsWhenClientCancels(t *testing.T) {
 		_, in := solo(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := in.Watch(&inspectv1.WatchRequest{}, &stream{ctx: ctx}); err != nil {
+		if err := in.Watch(&inspectv1.WatchRequest{}, &stream[*inspectv1.WatchResponse]{ctx: ctx}); err != nil {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -403,7 +410,7 @@ func TestWatchSendFails(t *testing.T) {
 		gone := errors.New("client gone")
 		watch := func(from *inspectv1.Position) {
 			t.Helper()
-			if err := in.Watch(&inspectv1.WatchRequest{From: from}, &stream{ctx: t.Context(), err: gone}); !errors.Is(err, gone) {
+			if err := in.Watch(&inspectv1.WatchRequest{From: from}, &stream[*inspectv1.WatchResponse]{ctx: t.Context(), err: gone}); !errors.Is(err, gone) {
 				t.Fatalf("from %v: %v", from, err)
 			}
 		}
@@ -454,11 +461,11 @@ func TestSnapshotPosition(t *testing.T) {
 		}()
 		var lists []*inspectv1.ListProcessesResponse
 		for range 200 {
-			resp, err := in.ListProcesses(t.Context(), &inspectv1.ListProcessesRequest{})
-			if err != nil {
+			s, done := listDirect(t.Context(), in, &inspectv1.ListProcessesRequest{}, 1)
+			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			lists = append(lists, resp)
+			lists = append(lists, <-s.sent)
 			time.Sleep(time.Microsecond)
 		}
 		cancel()

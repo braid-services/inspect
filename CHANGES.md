@@ -3,6 +3,28 @@
 Each release says what broke and how to move, what was added, and what was
 fixed.
 
+## Unreleased
+
+### Breaking
+
+- `ListProcesses` is a stream of responses, where it was one page, and its
+  request has no `after`: a client reads until the stream ends, and has every
+  process then. On a console's stream the list is frames of its request's ID,
+  then an End, which is OK once it is whole. Upgrade consoles before nodes.
+  A console of before that lists the processes of a node of this release
+  takes the first response for the whole answer, and the next frame for a
+  breach of the protocol. A console of this release knows a node of before by
+  its `Server.max_lists`, which is 0, and is not to ask it for a list.
+
+### Added
+
+- A list costs the node one reading of its processes, however many they are,
+  and holds their IDs and one response, not a snapshot of them all. At
+  100,000 processes it takes the node 0.08 s, where the 100 pages took 2.2 s.
+  At 1,000 it takes 0.72 ms, where the page took 0.64 ms.
+- `MaxLists` sets how many lists run at once, 4 by default, and `GetNode`
+  and the Hello say how many (`Server.max_lists`).
+
 ## v0.5.0 (2026-12-12)
 
 For braid.services/proc v0.5.0, whose wire is new: a cluster moves to it all

@@ -57,9 +57,8 @@ func TestEveryNodeFoundFromOne(t *testing.T) {
 			if err != nil || node.GetNode().GetId().GetName() != name {
 				t.Fatalf("%s at %s: %v %v", name, addr, node, err)
 			}
-			list, err := ic.ListProcesses(t.Context(), &inspectv1.ListProcessesRequest{Label: "w"})
-			if err != nil || len(list.GetProcesses()) != 1 || proc.PIDFromProto(list.GetProcesses()[0].GetPid()) != spawned[name] {
-				t.Fatalf("%s lists %v %v", name, list, err)
+			if ps, _ := list(t, ic, &inspectv1.ListProcessesRequest{Label: "w"}); len(ps) != 1 || proc.PIDFromProto(ps[0].GetPid()) != spawned[name] {
+				t.Fatalf("%s lists %v", name, ps)
 			}
 			got, _ := watch(t, t.Context(), c, addr, &inspectv1.WatchRequest{
 				From:  &inspectv1.Position{Incarnation: c.Node(name).ID().Incarnation},

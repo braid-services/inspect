@@ -5,8 +5,10 @@ import (
 	"context"
 	"strings"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
@@ -30,25 +32,53 @@ func (in *Inspector) GetNode(_ context.Context, req *inspectv1.GetNodeRequest) (
 	return resp, nil
 }
 
-// ListProcesses lists the processes the request's filters match, in PID
-// order, from after its PID id, a page at a time. The page bounds the
-// answer, not the work: each call takes proc's snapshot of every process.
-func (in *Inspector) ListProcesses(_ context.Context, req *inspectv1.ListProcessesRequest) (*inspectv1.ListProcessesResponse, error) {
+// ListProcesses streams the processes the request's filters match, in PID
+// order, a chunk at a time. It holds the IDs of those that run as it begins,
+// and reads each as its turn comes, as fast as the client reads the chunks.
+func (in *Inspector) ListProcesses(req *inspectv1.ListProcessesRequest, stream grpc.ServerStreamingServer[inspectv1.ListProcessesResponse]) error {
+	return in.list(stream.Context(), req, stream.Send)
+}
+
+// list is ListProcesses, sending each chunk with send.
+func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest, send func(*inspectv1.ListProcessesResponse) error) error {
+	select {
+	case in.lists <- struct{}{}:
+		defer func() { <-in.lists }()
+	default:
+		return status.Errorf(codes.ResourceExhausted, "inspect: %d lists run already", cap(in.lists))
+	}
 	n := in.node.Load()
-	resp := &inspectv1.ListProcessesResponse{Position: in.position(n)}
-	limit := int(min(cmp.Or(req.GetLimit(), maxPage), maxPage))
-	for _, p := range n.Processes() {
-		if p.PID.ID <= req.GetAfter() || !matches(p, req) {
+	chunk, size, listed := &inspectv1.ListProcessesResponse{Position: in.position(n)}, 0, uint32(0)
+	for p := range n.All() {
+		if !matches(p, req) {
 			continue
 		}
-		if len(resp.Processes) == limit {
-			resp.More = true
+		if listed == req.GetLimit() && listed > 0 {
+			chunk.More = true
 			break
 		}
-		resp.Processes = append(resp.Processes, processInfoTo(p))
+		info := processInfoTo(p)
+		bytes := proto.Size(info)
+		if len(chunk.Processes) == chunkProcesses || size > 0 && size+bytes > chunkBytes {
+			chunk.Time = timestamppb.Now()
+			if err := send(chunk); err != nil {
+				return err
+			}
+			chunk, size = &inspectv1.ListProcessesResponse{}, 0
+			// Read again: it may have exited, or changed, as the chunk was sent.
+			p, runs := n.Process(p.PID)
+			if !runs || !matches(p, req) {
+				continue
+			}
+			info = processInfoTo(p)
+			bytes = proto.Size(info)
+		}
+		chunk.Processes = append(chunk.Processes, info)
+		size += bytes
+		listed++
 	}
-	resp.Time = timestamppb.Now()
-	return resp, nil
+	chunk.Time = timestamppb.Now()
+	return send(chunk)
 }
 
 func matches(p proc.Info, req *inspectv1.ListProcessesRequest) bool {

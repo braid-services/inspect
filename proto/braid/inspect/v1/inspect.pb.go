@@ -615,9 +615,10 @@ type Server struct {
 	Actions bool `protobuf:"varint,3,opt,name=actions,proto3" json:"actions,omitempty"`
 	// How many of its latest events the node keeps for Watch.
 	EventsKept uint32 `protobuf:"varint,4,opt,name=events_kept,json=eventsKept,proto3" json:"events_kept,omitempty"`
-	// How many watches, and inspect calls, may run at once.
+	// How many watches, inspect calls and lists may run at once.
 	MaxWatches    uint32 `protobuf:"varint,5,opt,name=max_watches,json=maxWatches,proto3" json:"max_watches,omitempty"`
 	MaxInspects   uint32 `protobuf:"varint,6,opt,name=max_inspects,json=maxInspects,proto3" json:"max_inspects,omitempty"`
+	MaxLists      uint32 `protobuf:"varint,7,opt,name=max_lists,json=maxLists,proto3" json:"max_lists,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -690,6 +691,13 @@ func (x *Server) GetMaxWatches() uint32 {
 func (x *Server) GetMaxInspects() uint32 {
 	if x != nil {
 		return x.MaxInspects
+	}
+	return 0
+}
+
+func (x *Server) GetMaxLists() uint32 {
+	if x != nil {
+		return x.MaxLists
 	}
 	return 0
 }
@@ -1171,9 +1179,7 @@ type ListProcessesRequest struct {
 	State ProcessState `protobuf:"varint,3,opt,name=state,proto3,enum=braid.inspect.v1.ProcessState" json:"state,omitempty"`
 	// Only processes whose mailbox holds at least this many items.
 	MinMailbox uint32 `protobuf:"varint,4,opt,name=min_mailbox,json=minMailbox,proto3" json:"min_mailbox,omitempty"`
-	// Only processes whose PID's id is larger: the last of the page before.
-	After uint64 `protobuf:"varint,5,opt,name=after,proto3" json:"after,omitempty"`
-	// At most this many; 0, or more than 1000, is 1000.
+	// At most this many, the first of them; 0 is every one.
 	Limit         uint32 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1237,13 +1243,6 @@ func (x *ListProcessesRequest) GetMinMailbox() uint32 {
 	return 0
 }
 
-func (x *ListProcessesRequest) GetAfter() uint64 {
-	if x != nil {
-		return x.After
-	}
-	return 0
-}
-
 func (x *ListProcessesRequest) GetLimit() uint32 {
 	if x != nil {
 		return x.Limit
@@ -1251,13 +1250,19 @@ func (x *ListProcessesRequest) GetLimit() uint32 {
 	return 0
 }
 
+// ListProcessesResponse is a part of the list: at most 1000 processes, and
+// 256 KiB unless one alone takes more. A list of none is one response. Each
+// is read once the one before has been sent.
 type ListProcessesResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Processes []*ProcessInfo         `protobuf:"bytes,1,rep,name=processes,proto3" json:"processes,omitempty"`
-	// Whether more processes match, after the last of this page.
+	// In the last response, whether more processes match than the limit.
 	More bool `protobuf:"varint,2,opt,name=more,proto3" json:"more,omitempty"`
-	// As GetNodeResponse's.
-	Position      *Position              `protobuf:"bytes,3,opt,name=position,proto3" json:"position,omitempty"`
+	// In the first response: the last event before the list began. A watch
+	// from it sees every change the list does not show, and perhaps some it
+	// does: an exit may come before the next response, which shows its process.
+	Position *Position `protobuf:"bytes,3,opt,name=position,proto3" json:"position,omitempty"`
+	// The node's clock once it had read these processes.
 	Time          *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=time,proto3" json:"time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2412,7 +2417,7 @@ const file_braid_inspect_v1_inspect_proto_rawDesc = "" +
 	"\x06exited\x18\x05 \x01(\x04R\x06exited\x12!\n" +
 	"\fdead_letters\x18\x06 \x01(\x04R\vdeadLetters\x12,\n" +
 	"\x05links\x18\a \x03(\v2\x16.braid.inspect.v1.LinkR\x05links\x122\n" +
-	"\amembers\x18\b \x03(\v2\x18.braid.inspect.v1.MemberR\amembers\"\xc4\x01\n" +
+	"\amembers\x18\b \x03(\v2\x18.braid.inspect.v1.MemberR\amembers\"\xe1\x01\n" +
 	"\x06Server\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12!\n" +
 	"\fproc_version\x18\x02 \x01(\tR\vprocVersion\x12\x18\n" +
@@ -2421,7 +2426,8 @@ const file_braid_inspect_v1_inspect_proto_rawDesc = "" +
 	"eventsKept\x12\x1f\n" +
 	"\vmax_watches\x18\x05 \x01(\rR\n" +
 	"maxWatches\x12!\n" +
-	"\fmax_inspects\x18\x06 \x01(\rR\vmaxInspects\"\x83\x01\n" +
+	"\fmax_inspects\x18\x06 \x01(\rR\vmaxInspects\x12\x1b\n" +
+	"\tmax_lists\x18\a \x01(\rR\bmaxLists\"\x83\x01\n" +
 	"\aMailbox\x12\x14\n" +
 	"\x05depth\x18\x01 \x01(\rR\x05depth\x12\x12\n" +
 	"\x04peak\x18\x02 \x01(\rR\x04peak\x128\n" +
@@ -2460,15 +2466,14 @@ const file_braid_inspect_v1_inspect_proto_rawDesc = "" +
 	"\x04node\x18\x01 \x01(\v2\x1a.braid.inspect.v1.NodeInfoR\x04node\x120\n" +
 	"\x06server\x18\x02 \x01(\v2\x18.braid.inspect.v1.ServerR\x06server\x126\n" +
 	"\bposition\x18\x03 \x01(\v2\x1a.braid.inspect.v1.PositionR\bposition\x12.\n" +
-	"\x04time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\"\xc3\x01\n" +
+	"\x04time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\"\xb3\x01\n" +
 	"\x14ListProcessesRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x124\n" +
 	"\x05state\x18\x03 \x01(\x0e2\x1e.braid.inspect.v1.ProcessStateR\x05state\x12\x1f\n" +
 	"\vmin_mailbox\x18\x04 \x01(\rR\n" +
 	"minMailbox\x12\x14\n" +
-	"\x05after\x18\x05 \x01(\x04R\x05after\x12\x14\n" +
-	"\x05limit\x18\x06 \x01(\rR\x05limit\"\xd0\x01\n" +
+	"\x05limit\x18\x06 \x01(\rR\x05limitJ\x04\b\x05\x10\x06\"\xd0\x01\n" +
 	"\x15ListProcessesResponse\x12;\n" +
 	"\tprocesses\x18\x01 \x03(\v2\x1d.braid.inspect.v1.ProcessInfoR\tprocesses\x12\x12\n" +
 	"\x04more\x18\x02 \x01(\bR\x04more\x126\n" +
@@ -2560,10 +2565,10 @@ const file_braid_inspect_v1_inspect_proto_rawDesc = "" +
 	"\x16EVENT_KIND_DEAD_LETTER\x10\x05\x12\x18\n" +
 	"\x14EVENT_KIND_MEMBER_UP\x10\x06\x12\x1a\n" +
 	"\x16EVENT_KIND_MEMBER_DOWN\x10\a\x12\x15\n" +
-	"\x11EVENT_KIND_ACTION\x10\b2\xb7\x04\n" +
+	"\x11EVENT_KIND_ACTION\x10\b2\xb9\x04\n" +
 	"\tInspector\x12N\n" +
-	"\aGetNode\x12 .braid.inspect.v1.GetNodeRequest\x1a!.braid.inspect.v1.GetNodeResponse\x12`\n" +
-	"\rListProcesses\x12&.braid.inspect.v1.ListProcessesRequest\x1a'.braid.inspect.v1.ListProcessesResponse\x12W\n" +
+	"\aGetNode\x12 .braid.inspect.v1.GetNodeRequest\x1a!.braid.inspect.v1.GetNodeResponse\x12b\n" +
+	"\rListProcesses\x12&.braid.inspect.v1.ListProcessesRequest\x1a'.braid.inspect.v1.ListProcessesResponse0\x01\x12W\n" +
 	"\n" +
 	"GetProcess\x12#.braid.inspect.v1.GetProcessRequest\x1a$.braid.inspect.v1.GetProcessResponse\x12E\n" +
 	"\x04Send\x12\x1d.braid.inspect.v1.SendRequest\x1a\x1e.braid.inspect.v1.SendResponse\x12E\n" +

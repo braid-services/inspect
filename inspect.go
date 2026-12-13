@@ -26,11 +26,15 @@ const (
 	defaultEventsKept  = 4096
 	defaultMaxWatches  = 16
 	defaultMaxInspects = 8
-	maxPage            = 1000
+	defaultMaxLists    = 4
 	defaultInspectWait = time.Second
 	maxInspectWait     = 10 * time.Second
 	maxCallWait        = 30 * time.Second
 	watchBatch         = 256
+	// A response of a list holds this many processes at most, and takes
+	// this many bytes, unless one process alone takes more.
+	chunkProcesses = 1000
+	chunkBytes     = 256 << 10
 )
 
 // Option configures an Inspector.
@@ -94,6 +98,17 @@ func MaxInspects(n int) Option {
 	}
 }
 
+// MaxLists sets how many lists of processes may be sent at once; one more is
+// ResourceExhausted. Each holds the IDs of the node's processes until its
+// client has read it. Default: 4.
+func MaxLists(n int) Option {
+	return func(in *Inspector) {
+		if n > 0 {
+			in.maxLists = n
+		}
+	}
+}
+
 // Inspector serves braid.inspect.v1.Inspector for one node. Its Hooks go in
 // the node's Config, and once the node exists, Register serves it on a
 // port, or ConnectTo on a console's stream, or both. Its methods are the
@@ -108,8 +123,9 @@ type Inspector struct {
 	keep     int
 	watches  chan struct{} // a slot per watch running
 	inspects chan struct{} // a slot per inspect call running
+	lists    chan struct{} // a slot per list being sent
 	// What New sets the semaphores to; their capacities.
-	maxWatches, maxInspects int
+	maxWatches, maxInspects, maxLists int
 }
 
 // New returns an Inspector, to give its Hooks to a node's Config and then
@@ -121,6 +137,7 @@ func New(opts ...Option) *Inspector {
 		keep:        defaultEventsKept,
 		maxWatches:  defaultMaxWatches,
 		maxInspects: defaultMaxInspects,
+		maxLists:    defaultMaxLists,
 	}
 	for _, o := range opts {
 		o(in)
@@ -128,6 +145,7 @@ func New(opts ...Option) *Inspector {
 	in.events = newRing(in.keep)
 	in.watches = make(chan struct{}, in.maxWatches)
 	in.inspects = make(chan struct{}, in.maxInspects)
+	in.lists = make(chan struct{}, in.maxLists)
 	return in
 }
 
@@ -173,6 +191,7 @@ func (in *Inspector) server() *inspectv1.Server {
 		EventsKept:  uint32(in.keep),
 		MaxWatches:  uint32(in.maxWatches),
 		MaxInspects: uint32(in.maxInspects),
+		MaxLists:    uint32(in.maxLists),
 	}
 }
 
