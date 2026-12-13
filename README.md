@@ -236,6 +236,8 @@ this way.
 
 ## Documentation
 
+- The guide on braid.services:
+  [inspecting nodes](https://braid.services/docs/inspect).
 - [pkg.go.dev/braid.services/inspect](https://pkg.go.dev/braid.services/inspect):
   the API.
 - [proto/braid/inspect/v1/inspect.proto](proto/braid/inspect/v1/inspect.proto)
