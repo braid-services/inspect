@@ -167,6 +167,24 @@ message ProcessInfo {
   google.protobuf.Duration busy = 17;
   // The time since its last wait in Receive ended; 0 while it waits.
   google.protobuf.Duration busy_for = 18;
+  // The calls it is waiting on, oldest first, and no more than the 16 oldest:
+  // calls_in_flight counts them all.
+  repeated Call calls = 19;
+  // How many calls to it, queued or taken, it has not answered, those whose
+  // callers have given up among them.
+  uint32 unanswered = 20;
+}
+
+// Call is a call that a process is waiting on.
+message Call {
+  // The process it called; the node alone for a call by name.
+  braid.proc.v1.PID to = 1;
+  // The name it called; empty for a call to a PID.
+  string name = 2;
+  // The proto full name of the request.
+  string type = 3;
+  // When it began, by the node's clock.
+  google.protobuf.Timestamp since = 4;
 }
 
 // Target names a process of the node by PID, or by the name it holds there.
@@ -208,11 +226,32 @@ message ListProcessesRequest {
   reserved 5;
   // At most this many, the first of them; 0 is every one.
   uint32 limit = 6;
+  // What the list is sorted by, the most first, and processes with as much by
+  // PID. One with none of it is left out: sorted by the mailbox's depth, a
+  // list has no process whose mailbox is empty. A sorted list needs a limit,
+  // of 1000 at most.
+  Order order = 7;
+}
+
+// Order is what a list of processes is sorted by.
+enum Order {
+  // By PID, every process.
+  ORDER_UNSPECIFIED = 0;
+  // Mailbox.depth.
+  ORDER_MAILBOX_DEPTH = 1;
+  // Mailbox.oldest_age: how long a message has waited.
+  ORDER_MESSAGE_AGE = 2;
+  // ProcessInfo.busy_for: how long it has been on its current message.
+  ORDER_BUSY_FOR = 3;
+  // The since of the first of ProcessInfo.calls, the earliest first: how long
+  // it has waited for an answer.
+  ORDER_CALL_AGE = 4;
 }
 
 // ListProcessesResponse is a part of the list: at most 1000 processes, and
 // 256 KiB unless one alone takes more. A list of none is one response. Each
-// is read once the one before has been sent.
+// is read once the one before has been sent, but a sorted list, which is read
+// whole before the first.
 message ListProcessesResponse {
   repeated ProcessInfo processes = 1;
   // In the last response, whether more processes match than the limit.

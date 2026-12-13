@@ -101,10 +101,25 @@ each minute, which a gRPC server takes once its
 | RPC | Answers |
 | --- | --- |
 | `GetNode` | The node: its ID, process count, totals, links and members. Also what this Inspector serves: its version and proc's, whether actions are allowed, the ring's size and the caps |
-| `ListProcesses` | The node's processes in PID order, filtered by name, label, state or mailbox depth, in a stream of responses. The list is whole once the stream ends OK. `limit`, if set, is how many to send at most, and `more` in the last response says that others match |
+| `ListProcesses` | The node's processes in PID order, filtered by name, label, state or mailbox depth, in a stream of responses. The list is whole once the stream ends OK. `limit`, if set, is how many to send at most, and `more` in the last response says that others match. With an `order`, the first of them by it (below) |
 | `GetProcess` | One process, by PID or name. Ask for `inspect` to get its `proc.WithInspect` map too. The process makes the map on its own goroutine, between messages; `inspect_error` says why the map is empty, when it is |
 | `Send`, `Call`, `Exit` | Actions on a process, if allowed (below) |
 | `Watch` | The node's events as they happen, from where the client asks |
+
+A list with an `order` has the processes with the most of it, as many as
+its `limit`, which it needs, of 1000 at most. Those with none of it are
+left out, so a node whose processes keep up sends next to nothing.
+
+| Order | The first of the list |
+| --- | --- |
+| `MAILBOX_DEPTH` | has the most messages queued |
+| `MESSAGE_AGE` | has the message that has waited longest |
+| `BUSY_FOR` | has been longest on its current message |
+| `CALL_AGE` | has waited longest for an answer |
+
+Each process shows the calls it is waiting on, the 16 oldest of them, with
+whom it called, the request's type and when, and how many calls to it are
+`unanswered`.
 
 A target is a PID or a registered name of this node. A PID of another
 node is InvalidArgument, naming the node whose Inspector to ask.
@@ -128,8 +143,9 @@ read before their snapshot. A watch from it misses no change the snapshot
 does not show, and may repeat some that it does. The processes of a list
 are read one after another, each response once the one before has been
 sent, so an exit can reach a client before the next response, which still
-shows its process. A watch ends once the node has
-stopped, with Unavailable, after the node's last event.
+shows its process. A sorted list is read whole before its first response.
+A watch ends once the node has stopped, with Unavailable, after the node's
+last event.
 
 ## Actions
 
@@ -169,6 +185,9 @@ A client gets a refusal, never service at production traffic's expense:
   processes' IDs, 8 bytes each, and one response, of at most 1000 processes
   and 256 KiB unless one process alone takes more. A node of 100,000
   processes lists them in 80 ms of one core, on an M3 Max.
+- A sorted list reads each process once too, and holds those it will send,
+  1000 at most. The 50 deepest mailboxes of 100,000 processes take 13 to
+  20 ms, and the 50 oldest messages 25 ms at worst.
 - A console's stream runs at most 64 requests at once; one more is
   ResourceExhausted. Its watches and inspect calls count against the
   same caps as the port's. No frame is over 4 MiB, the most a gRPC

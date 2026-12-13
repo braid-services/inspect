@@ -24,6 +24,13 @@ fixed.
   At 1,000 it takes 0.72 ms, where the page took 0.64 ms.
 - `MaxLists` sets how many lists run at once, 4 by default, and `GetNode`
   and the Hello say how many (`Server.max_lists`).
+- `ListProcesses` takes an `order`, and then sends the first of the processes
+  by it, as many as its `limit`: those with the deepest mailbox, the oldest
+  message queued, the longest time on a message, or the longest wait for an
+  answer. The 50 deepest mailboxes of 100,000 processes take the node 13 ms
+  if none hold mail, and 20 ms if all do, where the whole list takes 82 ms.
+- `ProcessInfo` shows the calls a process is waiting on, the 16 oldest
+  (`calls`), and how many calls to it are not answered (`unanswered`).
 
 ## v0.5.0 (2026-12-12)
 

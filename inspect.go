@@ -35,6 +35,9 @@ const (
 	// this many bytes, unless one process alone takes more.
 	chunkProcesses = 1000
 	chunkBytes     = 256 << 10
+	// maxSorted is the highest limit of a sorted list, whose processes the
+	// node holds as it sorts.
+	maxSorted = 1000
 )
 
 // Option configures an Inspector.

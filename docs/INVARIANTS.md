@@ -192,19 +192,23 @@ process does not exit; one with none exits it `killed`.
 
 However a client asks, a response of a list has at most 1000 processes,
 and 256 KiB unless one process alone takes more, and the node holds no
-other process for the list, only their IDs; at most `MaxWatches` watches,
+other process for the list, only their IDs, or for a sorted list as many
+as its limit, which is 1000 at most; at most `MaxWatches` watches,
 `MaxInspects` inspect calls and `MaxLists` lists run at once, one more
 being ResourceExhausted; an inspect call waits 10s at most, a call
 30s at most; an Exit's reason over 1 KiB is refused, and the caller's
 name and an error's text are cut to it.
 
-- **Enforced by:** `list`'s bounds on a response, and its range over
-  `Node.All`; the semaphores `watches`, `inspects` and `lists`, the
-  timeouts of `GetProcess` and `Call`, `Exit`'s check and `clip`
+- **Enforced by:** `chunks`' bounds on a response, `list`'s on the limit
+  of a sorted list, and the range of each over `Node.All`; the
+  semaphores `watches`, `inspects` and `lists`, the timeouts of
+  `GetProcess` and `Call`, `Exit`'s check and `clip`
 - **Guards:** TestCall, TestClip, TestExitReasons, TestGetProcess,
   TestInspectsCapped, TestListProcessesChunkBytes, TestListProcessesChunks,
-  TestListsWhileTheNodeRuns, TestWatchesCapped
+  TestListsWhileTheNodeRuns, TestSortedLists, TestSortedListsBounded,
+  TestWatchesCapped
 - **Broken on purpose:** `unboundedList`: TestListProcessesChunks.
+  `sortedUnbounded`, a sorted list of any limit: TestSortedListsBounded.
   `unboundedBytes`: TestListProcessesChunkBytes. `listHeld`, every process
   read as the list begins: and `uncappedLists`: TestListsWhileTheNodeRuns.
   `uncappedInspects`: TestInspectsCapped. `uncappedWatches`:
@@ -228,16 +232,18 @@ handler's own text, for an answer that is an error, whatever that text.
 
 ## I14 Text on the wire is valid UTF-8
 
-A label, a reason, an error's text, a caller's name and a process's
-inspect map go on the wire as valid UTF-8, the bytes that are not
-replaced, so no event or answer fails to encode.
+A label, a reason, an error's text, a caller's name, the name and the
+node that a process calls, and a process's inspect map go on the wire
+as valid UTF-8, the bytes that are not replaced, so no event or answer
+fails to encode.
 
 - **Enforced by:** `text`, `textMap` and `clip`, wherever text that proc
   does not keep valid goes into a message
-- **Guards:** TestConsoleRequestsEnd, TestErrText, TestTextMap,
-  TestWatchEvents
+- **Guards:** TestCallNames, TestConsoleRequestsEnd, TestErrText,
+  TestTextMap, TestWatchEvents
 - **Broken on purpose:** `rawText`, `text` passing its string as it is:
   TestConsoleRequestsEnd, TestErrText, TestTextMap, TestWatchEvents.
+  `rawCallName` and `rawCallNode`: TestCallNames.
 
 ## I15 A node serves a console on a stream it opens, for itself alone
 
@@ -380,23 +386,36 @@ stream.
 
 A list that ends OK has sent every process that ran as it began, still runs
 as its turn comes, and matches, in PID order, or the first `limit` of them,
-`more` in its last response saying whether others match. One that has not
+`more` in its last response saying whether others follow. One that has not
 ends with an error. Its first response alone holds the position, and each
 is read once the one before has been sent.
 
-- **Enforced by:** `list`, which ranges over the processes once and returns
-  the error of a response it could not send, and reads again the process
-  that the response had no room for; `streamed`, which ends a
-  cancelled request Canceled; `sendLocked`'s size check
+A sorted list, though, is read whole before its first response. It has
+those that match and have any of what it is sorted by, the most first and
+those with as much by PID, or the first `limit` of them: in order by what
+each shows.
+
+- **Enforced by:** `top`, for a sorted list, and `orders`, which take
+  what they sort by from the snapshot that is sent; `list`, which ranges
+  over the processes once and returns the error of a response it could
+  not send, and reads again the process that the response had no room
+  for; `streamed`, which ends a cancelled request Canceled;
+  `sendLocked`'s size check
 - **Builds on:** proc's `Node.All`
-- **Guards:** TestConsoleFramesTooLarge, TestListProcessesChunks,
-  TestListsWhileTheNodeRuns, TestTunnelCancelStopsList, FuzzTunnel
+- **Guards:** TestCallAgeAsShown, TestConsoleFramesTooLarge,
+  TestListProcessesChunks, TestListsWhileTheNodeRuns, TestSortedLists,
+  TestSortedListsBounded, TestTunnelCancelStopsList, FuzzTunnel
 - **FuzzTunnel:** Listed
 - **Broken on purpose:** `partAsWhole`, the error of a response that could
   not be sent dropped: TestConsoleFramesTooLarge, TestListsWhileTheNodeRuns.
   `limitIgnored`: TestListProcessesChunks. `heldOver`, a process read
   before a response is sent and put into the next:
-  TestListsWhileTheNodeRuns.
+  TestListsWhileTheNodeRuns. Of a sorted list: `sortedPartAsWhole` and
+  `orderUnknown`, an order that inspect does not know taken as none:
+  TestSortedListsBounded. `zeroSorted`, `firstFound`, the first found kept
+  and not those with the most, `heapUnfixed`, `tiesAnyhow`, `moreUnsaid` and
+  `wrongOrder`: TestSortedLists. `ageAsRead`, calls sorted by their age as
+  each process was read: TestCallAgeAsShown.
 
 ## What this map leaves open
 

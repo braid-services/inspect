@@ -261,7 +261,8 @@ func fuzzRequest(o *ops, id uint64, targets []*inspectv1.Target) *inspectv1.ToNo
 	case 0:
 		f.Request = &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}
 	case 1:
-		f.Request = &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{Limit: uint32(o.next() % 3)}}
+		b := o.next()
+		f.Request = &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{Limit: uint32(b % 3), Order: inspectv1.Order(b / 3 % 6)}}
 	case 2:
 		f.Request = &inspectv1.ToNode_GetProcess{GetProcess: &inspectv1.GetProcessRequest{Target: target, Inspect: o.next()%2 == 0}}
 	case 3:

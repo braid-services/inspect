@@ -110,6 +110,17 @@ func membersTo(ms []proc.Member) []*inspectv1.Member {
 	return out
 }
 
+// callsTo is the calls of a process. Whom it calls is as the application gave
+// it, and proc shows a call before it refuses the name of its node.
+func callsTo(cs []proc.CallInfo) []*inspectv1.Call {
+	var out []*inspectv1.Call
+	for _, c := range cs {
+		c.To.Node = clip(c.To.Node)
+		out = append(out, &inspectv1.Call{To: c.To.Proto(), Name: clip(c.Name), Type: c.Type, Since: timeTo(c.Since)})
+	}
+	return out
+}
+
 func processInfoTo(p proc.Info) *inspectv1.ProcessInfo {
 	return &inspectv1.ProcessInfo{
 		Pid:       p.PID.Proto(),
@@ -128,6 +139,8 @@ func processInfoTo(p proc.Info) *inspectv1.ProcessInfo {
 		Received:      p.Received,
 		Sent:          p.Sent,
 		CallsInFlight: p.CallsInFlight,
+		Calls:         callsTo(p.Calls),
+		Unanswered:    uint32(p.Unanswered),
 		LastMessage:   p.LastMessage,
 		Monitors:      uint32(p.Monitors),
 		Links:         uint32(p.Links),

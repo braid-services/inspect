@@ -118,6 +118,7 @@ tunnel=tunnel.go
 server=server.go
 actions=actions.go
 convert=convert.go
+top=top.go
 target=FuzzWatch
 # Watch(from) sends the event at from again.
 bug cursorOffByOne 'InOrder|GapHonest' $events 's/\t\t\tpos = from\.GetSequence\(\)\n/\t\t\tpos = max(from.GetSequence(), 1) - 1\n/'
@@ -125,7 +126,7 @@ bug cursorOffByOne 'InOrder|GapHonest' $events 's/\t\t\tpos = from\.GetSequence\
 # held, and says nothing of what it skipped.
 bug silentGap 'NoneMissed|GapFirst' $events 's/\t\t\tif err := send\(&inspectv1\.WatchResponse\{Kind: &inspectv1\.WatchResponse_Gap\{Gap: &inspectv1\.Gap\{Next: next\}\}\}\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n/\t\t\t_ = next\n/'
 # A list begins before its position is read.
-bug snapshotFirst - $server 's/\{Position: in\.position\(n\)\}, 0, uint32\(0\)\n/{}, 0, uint32(0)\n\tfirst := chunk\n/; s/(\tfor p := range n\.All\(\) \{\n)/$1\t\tif first.Position == nil {\n\t\t\tfirst.Position = in.position(n)\n\t\t}\n/'
+bug snapshotFirst - $server 's/next: &inspectv1\.ListProcessesResponse\{Position: in\.position\(n\)\}\}\n/next: &inspectv1.ListProcessesResponse{}}\n\tfirst := c.next\n/; s/(\tfor p := range n\.All\(\) \{\n)/$1\t\tif first.Position == nil {\n\t\t\tfirst.Position = in.position(n)\n\t\t}\n/'
 # A hook waits for a watcher to take its event.
 bug blockingHook - $events 's/\tclose\(r\.grown\)\n\tr\.grown = make\(chan struct\{\}\)\n/\tr.mu.Unlock()\n\tr.grown <- struct{}{}\n\tr.mu.Lock()\n/'
 # An action runs without AllowActions.
@@ -135,9 +136,9 @@ bug remoteTarget - $server 's/\t\tif pid\.Node != n\.ID\(\)\.Name \{/\t\tif fals
 # A list goes on past the limit its client gave.
 bug limitIgnored - $server 's/\t\tif listed == req\.GetLimit\(\)/\t\tif false \&\& listed == req.GetLimit()/'
 # A response of a list holds however many processes there are.
-bug unboundedList - $server 's/len\(chunk\.Processes\) == chunkProcesses \|\| //'
+bug unboundedList - $server 's/len\(c\.next\.Processes\) == chunkProcesses \|\| //'
 # And however many bytes they take.
-bug unboundedBytes - $server 's/ \|\| size > 0 && size\+bytes > chunkBytes//'
+bug unboundedBytes - $server 's/ \|\| c\.size > 0 && c\.size\+bytes > chunkBytes//'
 # A list reads every process as it begins, and holds them all.
 bug listHeld - $server 's/\tfor p := range n\.All\(\) \{/\tfor _, p := range n.Processes() {/'
 # The process that a response has no room for goes into the next as it was
@@ -146,7 +147,28 @@ bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tbytes 
 # Lists at once are not capped.
 bug uncappedLists - $server 's/\tselect \{\n\tcase in\.lists <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.lists \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d lists run already", cap\(in\.lists\)\)\n\t\}\n//'
 # A list that could not send one of its responses ends as a whole one.
-bug partAsWhole - $server 's/\t\t\tif err := send\(chunk\); err != nil \{\n\t\t\t\treturn err\n/\t\t\tif err := send(chunk); err != nil {\n\t\t\t\treturn nil\n/; s/\treturn send\(chunk\)\n/\t_ = send(chunk)\n\treturn nil\n/'
+bug partAsWhole - $server 's/(\n\t\t\tif err := c\.flush\(\); err != nil \{\n\t\t\t\treturn) err\n/$1 nil\n/; s/\n\treturn c\.flush\(\)\n/\n\t_ = c.flush()\n\treturn nil\n/'
+# Nor does a sorted one say so.
+bug sortedPartAsWhole - $server 's/(\n\t\t\t\tif err := c\.flush\(\); err != nil \{\n\t\t\t\t\treturn) err\n/$1 nil\n/; s/\n\t\treturn c\.flush\(\)\n/\n\t\t_ = c.flush()\n\t\treturn nil\n/'
+# A sorted list holds as many processes as its client says.
+bug sortedUnbounded - $server 's/limit == 0 \|\| limit > maxSorted/limit == 0/'
+# A list sorted by what this Inspector does not know comes by PID.
+bug orderUnknown - $server 's/\tcase !sorted && req\.GetOrder\(\) != inspectv1\.Order_ORDER_UNSPECIFIED:/\tcase false:/'
+# A sorted list has processes with none of what it is sorted by.
+bug zeroSorted - $top 's/much <= 0 \|\| //'
+# It has the first processes that match, not those with the most.
+bug firstFound - $top 's/if much > held\[0\]\.much \{/if false {/'
+# A process that comes in for the last is taken for the last.
+bug heapUnfixed - $top 's/\t\t\t\theap\.Fix\(&held, 0\)\n//'
+# Processes with as much come in any order.
+bug tiesAnyhow - $top 's/cmp\.Compare\(h\[j\]\.info\.PID\.ID, h\[i\]\.info\.PID\.ID\)/0/'
+# A sorted list does not say that others follow.
+bug moreUnsaid - $top 's/\t\t\tmore = true\n//'
+# A list by the age of a call is by its age as each process was read, which
+# is not what the list shows.
+bug ageAsRead - $top 's/math\.MaxInt64 - p\.Calls\[0\]\.Since\.UnixNano\(\)[^\n]*/int64(time.Since(p.Calls[0].Since))/; s/\t"math"\n/\t"time"\n/'
+# A list by the age of a message is by how many there are.
+bug wrongOrder - $top 's/int64\(p\.Mailbox\.OldestAge\)/int64(p.Mailbox.Depth)/'
 # Inspect calls at once are not capped.
 bug uncappedInspects - $server 's/\tselect \{\n\tcase in\.inspects <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.inspects \}\(\)\n\tdefault:\n\t\treturn nil, status\.Errorf\(codes\.ResourceExhausted, "inspect: %d inspect calls run already", cap\(in\.inspects\)\)\n\t\}\n//'
 # Watches at once are not capped.
@@ -171,6 +193,14 @@ bug longReasons - $actions 's/\tcase len\(reason\) > maxText:\n\t\treturn nil, s
 bug callUnbounded - $actions 's/\tctx, cancel := context\.WithTimeout\(ctx, maxCallWait\)/\tctx, cancel := context.WithCancel(ctx)/'
 # Text goes on the wire as it is, valid UTF-8 or not.
 bug rawText - $convert 's/\{ return strings\.ToValidUTF8\(s, "\\uFFFD"\) \}/{ return strings.Clone(s) }/'
+# The name that a process calls goes out as the application gave it.
+bug rawCallName - $convert 's/Name: clip\(c\.Name\)/Name: c.Name/'
+# So does the name of the node it calls.
+bug rawCallNode - $convert 's/\t\tc\.To\.Node = clip\(c\.To\.Node\)\n//'
+# A process does not show the calls it is waiting on.
+bug callsHidden - $convert 's/\t\tCalls: +callsTo\(p\.Calls\),\n//'
+# Or how many it has not answered.
+bug unansweredHidden - $convert 's/\t\tUnanswered: +uint32\(p\.Unanswered\),\n//'
 target=FuzzTunnel
 # A watch's frames go out under the ID of the request taken last.
 bug crossedAnswers Answered $tunnel 's/(\trunning map\[uint64\]context\.CancelFunc\n)/$1\tlatest  uint64\n/; s/(\tt\.running\[id\] = cancel\n)/$1\tt.latest = id\n/; s/return t\.sendLocked\(id, answer\(resp\)\)/t.mu.Lock()\n\t\t\tlatest := t.latest\n\t\t\tt.mu.Unlock()\n\t\t\treturn t.sendLocked(latest, answer(resp))/'

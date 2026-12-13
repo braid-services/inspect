@@ -182,6 +182,18 @@ reads each as its turn comes, so it costs the node one reading, and holds
 slows the list, and nothing else of the node. `MaxLists` bounds how many such
 clients hold IDs at once.
 
+A list with an `order` answers which processes have the deepest mailboxes, or
+the oldest message, or have been longest on a message or on a call. It too
+goes once over the processes, and holds only the first of them, as many as
+its limit, in a heap: so the limit is 1000 at most, and not left out. The
+node makes nothing of any other process for the wire, which is most of what a
+list costs. A process with none of what the list is sorted by is left out, as
+it answers none of these questions. The list is in order by what it shows,
+for a client that merges the lists of several nodes: a call by when it began,
+since its age would be that at the moment its process was read. There is no
+order by messages a second, as proc counts only totals, and a rate would take
+two readings.
+
 A response has 1000 processes at most, and no more than 256 KiB, so that a
 watch's events on the same stream of a console wait for one response and not
 for the list. What breaks off a list, a limit of the transport or a process
@@ -192,9 +204,9 @@ too large for a frame, is its error, never a shorter list (I20).
 protobuf refuses to marshal a string that is not valid UTF-8, and a
 watch whose event fails to marshal would end. proc keeps node names,
 process names and member metadata valid. Labels, exit reasons, errors'
-text, callers and inspect maps are the application's, so `text`,
-`textMap` and `clip` make them valid before they go into a message
-(I14).
+text, callers, whom a process calls and inspect maps are the
+application's, so `text`, `textMap` and `clip` make them valid before
+they go into a message (I14).
 
 ## Inspect maps
 

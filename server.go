@@ -35,12 +35,20 @@ func (in *Inspector) GetNode(_ context.Context, req *inspectv1.GetNodeRequest) (
 // ListProcesses streams the processes the request's filters match, in PID
 // order, a chunk at a time. It holds the IDs of those that run as it begins,
 // and reads each as its turn comes, as fast as the client reads the chunks.
+// Sorted, it reads them all first, and holds as many as the limit.
 func (in *Inspector) ListProcesses(req *inspectv1.ListProcessesRequest, stream grpc.ServerStreamingServer[inspectv1.ListProcessesResponse]) error {
 	return in.list(stream.Context(), req, stream.Send)
 }
 
 // list is ListProcesses, sending each chunk with send.
 func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest, send func(*inspectv1.ListProcessesResponse) error) error {
+	by, sorted := orders[req.GetOrder()]
+	switch limit := req.GetLimit(); {
+	case !sorted && req.GetOrder() != inspectv1.Order_ORDER_UNSPECIFIED:
+		return status.Errorf(codes.InvalidArgument, "inspect: no list is sorted by %v", req.GetOrder())
+	case sorted && (limit == 0 || limit > maxSorted):
+		return status.Errorf(codes.InvalidArgument, "inspect: a sorted list needs a limit from 1 to %d, not %d", maxSorted, limit)
+	}
 	select {
 	case in.lists <- struct{}{}:
 		defer func() { <-in.lists }()
@@ -48,23 +56,37 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 		return status.Errorf(codes.ResourceExhausted, "inspect: %d lists run already", cap(in.lists))
 	}
 	n := in.node.Load()
-	chunk, size, listed := &inspectv1.ListProcessesResponse{Position: in.position(n)}, 0, uint32(0)
+	c := &chunks{send: send, next: &inspectv1.ListProcessesResponse{Position: in.position(n)}}
+	if sorted {
+		most, more := top(n, req, by)
+		for _, r := range most {
+			info := processInfoTo(r.info)
+			bytes := proto.Size(info)
+			if c.full(bytes) {
+				if err := c.flush(); err != nil {
+					return err
+				}
+			}
+			c.put(info, bytes)
+		}
+		c.next.More = more
+		return c.flush()
+	}
+	listed := uint32(0)
 	for p := range n.All() {
 		if !matches(p, req) {
 			continue
 		}
 		if listed == req.GetLimit() && listed > 0 {
-			chunk.More = true
+			c.next.More = true
 			break
 		}
 		info := processInfoTo(p)
 		bytes := proto.Size(info)
-		if len(chunk.Processes) == chunkProcesses || size > 0 && size+bytes > chunkBytes {
-			chunk.Time = timestamppb.Now()
-			if err := send(chunk); err != nil {
+		if c.full(bytes) {
+			if err := c.flush(); err != nil {
 				return err
 			}
-			chunk, size = &inspectv1.ListProcessesResponse{}, 0
 			// Read again: it may have exited, or changed, as the chunk was sent.
 			p, runs := n.Process(p.PID)
 			if !runs || !matches(p, req) {
@@ -73,12 +95,36 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 			info = processInfoTo(p)
 			bytes = proto.Size(info)
 		}
-		chunk.Processes = append(chunk.Processes, info)
-		size += bytes
+		c.put(info, bytes)
 		listed++
 	}
-	chunk.Time = timestamppb.Now()
-	return send(chunk)
+	return c.flush()
+}
+
+// chunks sends a list in responses of at most chunkProcesses, and chunkBytes
+// unless one process alone takes more.
+type chunks struct {
+	send func(*inspectv1.ListProcessesResponse) error
+	next *inspectv1.ListProcessesResponse
+	size int // of next's processes
+}
+
+// full says whether next has no room for a process of so many bytes.
+func (c *chunks) full(bytes int) bool {
+	return len(c.next.Processes) == chunkProcesses || c.size > 0 && c.size+bytes > chunkBytes
+}
+
+func (c *chunks) put(info *inspectv1.ProcessInfo, bytes int) {
+	c.next.Processes = append(c.next.Processes, info)
+	c.size += bytes
+}
+
+// flush sends next, and begins another.
+func (c *chunks) flush() error {
+	c.next.Time = timestamppb.Now()
+	full := c.next
+	c.next, c.size = &inspectv1.ListProcessesResponse{}, 0
+	return c.send(full)
 }
 
 func matches(p proc.Info, req *inspectv1.ListProcessesRequest) bool {

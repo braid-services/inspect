@@ -10,10 +10,12 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
 	"braid.services/proc"
@@ -100,6 +102,42 @@ func TestClip(t *testing.T) {
 	long := strings.Repeat("€", maxText) // three bytes each: the cut splits one
 	if got := clip(long); got != strings.Repeat("€", maxText/3)+"\uFFFD" || !utf8.ValidString(got) {
 		t.Fatalf("%d bytes: %q", len(got), got[len(got)-8:])
+	}
+}
+
+// Calls that begin one after another are sorted so whenever the node reads
+// each: by when they began, which the list shows, and not by how long ago.
+// Guards I20.
+func TestCallAgeAsShown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		much := orders[inspectv1.Order_ORDER_CALL_AGE]
+		early := proc.Info{Calls: []proc.CallInfo{{Since: time.Now()}, {Since: time.Now().Add(time.Hour)}}}
+		late := proc.Info{Calls: []proc.CallInfo{{Since: time.Now().Add(1)}}}
+		first := much(early)
+		time.Sleep(time.Second)
+		if second := much(late); first <= second || second <= 0 || much(proc.Info{}) != 0 {
+			t.Fatalf("%d, then %d", first, second)
+		}
+	})
+}
+
+// Whom a process calls is whatever the application gave, the node and the
+// name: each is text, and no longer than other such, and a process that calls
+// one that is not can be sent.
+// Guards I14.
+func TestCallNames(t *testing.T) {
+	long := strings.Repeat("x", 2*maxText)
+	info := processInfoTo(proc.Info{Calls: []proc.CallInfo{
+		{To: proc.PID{Node: "b\xff"}, Name: "x\xff"}, {To: proc.PID{Node: long}, Name: long},
+	}})
+	if _, err := proto.Marshal(info); err != nil {
+		t.Fatal(err)
+	}
+	if to, name := info.GetCalls()[0].GetTo().GetNode(), info.GetCalls()[0].GetName(); to != "b\uFFFD" || name != "x\uFFFD" {
+		t.Fatalf("%q on %q", name, to)
+	}
+	if to, name := info.GetCalls()[1].GetTo().GetNode(), info.GetCalls()[1].GetName(); len(to) != maxText || len(name) != maxText {
+		t.Fatalf("a name of %d bytes on a node of %d", len(name), len(to))
 	}
 }
 
