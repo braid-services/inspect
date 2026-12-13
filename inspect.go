@@ -129,6 +129,7 @@ type Inspector struct {
 	watches  chan struct{} // a slot per watch running
 	inspects chan struct{} // a slot per inspect call running
 	lists    chan struct{} // a slot per list being sent
+	looks    chan struct{} // the one slot of a look at every mailbox
 	// What New sets the semaphores to; their capacities.
 	maxWatches, maxInspects, maxLists int
 }
@@ -151,6 +152,7 @@ func New(opts ...Option) *Inspector {
 	in.watches = make(chan struct{}, in.maxWatches)
 	in.inspects = make(chan struct{}, in.maxInspects)
 	in.lists = make(chan struct{}, in.maxLists)
+	in.looks = make(chan struct{}, 1)
 	return in
 }
 

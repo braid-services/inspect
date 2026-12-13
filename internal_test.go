@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"runtime/debug"
@@ -117,6 +118,40 @@ func TestCallAgeAsShown(t *testing.T) {
 		time.Sleep(time.Second)
 		if second := much(late); first <= second || second <= 0 || much(proc.Info{}) != 0 {
 			t.Fatalf("%d, then %d", first, second)
+		}
+	})
+}
+
+// The node looks at its mailboxes for one client at a time, however many ask:
+// another waits for its turn, until its own request ends, and one that does
+// not ask for them waits for nobody.
+// Guards I12.
+func TestOneLookAtMailboxes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New(WithLogger(slog.New(slog.DiscardHandler)))
+		_, _, _ = served(t, in)
+		in.looks <- struct{}{} // a look that takes its time
+		if r, err := in.GetNode(t.Context(), &inspectv1.GetNodeRequest{}); err != nil || r.GetNode().GetMailboxes() != nil {
+			t.Fatal(r, err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		gave, got := make(chan error, 1), make(chan error, 1)
+		go func() { _, err := in.GetNode(ctx, &inspectv1.GetNodeRequest{IncludeMailboxes: true}); gave <- err }()
+		go func() {
+			_, err := in.GetNode(t.Context(), &inspectv1.GetNodeRequest{IncludeMailboxes: true})
+			got <- err
+		}()
+		synctest.Wait()
+		if len(gave)+len(got) != 0 {
+			t.Fatal("two looks at once")
+		}
+		cancel()
+		if err := <-gave; status.Code(err) != codes.Canceled {
+			t.Fatal(err)
+		}
+		<-in.looks
+		if err := <-got; err != nil || len(in.looks) != 0 {
+			t.Fatal(err, len(in.looks))
 		}
 	})
 }

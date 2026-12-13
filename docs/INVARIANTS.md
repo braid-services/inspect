@@ -194,7 +194,8 @@ However a client asks, a response of a list has at most 1000 processes,
 and 256 KiB unless one process alone takes more, and the node holds no
 other process for the list, only their IDs, or for a sorted list as
 many as its limit, which is 1000 at most. A list that names its PIDs
-names 1000 at most, and the node reads no other process for it. At most
+names 1000 at most, and the node reads no other process for it. It
+looks at all its mailboxes for one `GetNode` at a time. At most
 `MaxWatches` watches, `MaxInspects` inspect calls and `MaxLists` lists
 run at once, one more being ResourceExhausted; an inspect call waits
 10s at most, a call 30s at most; an Exit's reason over 1 KiB is
@@ -202,22 +203,24 @@ refused, and the caller's name and an error's text are cut to it.
 
 - **Enforced by:** `chunks`' bounds on a response, `list`'s on the limit
   of a sorted list, and the range of each over `Node.All`; the
-  semaphores `watches`, `inspects` and `lists`, the timeouts of
+  semaphores `looks`, `watches`, `inspects` and `lists`, the timeouts of
   `GetProcess` and `Call`, `Exit`'s check and `clip`
 - **Guards:** TestCall, TestClip, TestExitReasons, TestGetProcess,
-  TestInspectsCapped, TestListProcessesChunkBytes, TestListProcessesChunks,
-  TestListOfPIDsReadsNoOther, TestListsOfPIDs, TestListsWhileTheNodeRuns,
-  TestSortedLists, TestSortedListsBounded, TestWatchesCapped
+  TestInspectsCapped, TestListOfPIDsReadsNoOther,
+  TestListProcessesChunkBytes, TestListProcessesChunks, TestListsOfPIDs,
+  TestListsWhileTheNodeRuns, TestOneLookAtMailboxes, TestSortedLists,
+  TestSortedListsBounded, TestWatchesCapped
 - **Broken on purpose:** `unboundedList`: TestListProcessesChunks.
   `sortedUnbounded`, a sorted list of any limit: TestSortedListsBounded.
-  `pidsUnbounded`: TestListsOfPIDs. `pidsAmongAll`, every process read for
-  those named: TestListOfPIDsReadsNoOther.
-  `unboundedBytes`: TestListProcessesChunkBytes. `listHeld`, every process
-  read as the list begins: and `uncappedLists`: TestListsWhileTheNodeRuns.
+  `looksAtOnce`: TestOneLookAtMailboxes. `pidsUnbounded`: TestListsOfPIDs.
+  `pidsAmongAll`, every process read for those named:
+  TestListOfPIDsReadsNoOther. `unboundedBytes`:
+  TestListProcessesChunkBytes. `listHeld`, every process read as the list
+  begins: and `uncappedLists`: TestListsWhileTheNodeRuns.
   `uncappedInspects`: TestInspectsCapped. `uncappedWatches`:
   TestWatchesCapped. `callUnbounded`: TestCall, its call still waiting
-  after a minute. `longReasons`: TestExitReasons. The inspect
-  wait uncapped: TestGetProcess. `clip` not cutting: TestClip.
+  after a minute. `longReasons`: TestExitReasons. The inspect wait
+  uncapped: TestGetProcess. `clip` not cutting: TestClip.
 
 ## I13 An action's error says what happened
 

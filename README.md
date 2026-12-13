@@ -100,11 +100,18 @@ each minute, which a gRPC server takes once its
 
 | RPC | Answers |
 | --- | --- |
-| `GetNode` | The node: its ID, process count, totals, links and members. Also what this Inspector serves: its version and proc's, whether actions are allowed, the ring's size and the caps |
+| `GetNode` | The node: its ID, process count, totals, links and members. With `include_mailboxes`, how its processes keep up with their mail (below). Also what this Inspector serves: its version and proc's, whether actions are allowed, the ring's size and the caps |
 | `ListProcesses` | The node's processes in PID order, filtered by name, label, state or mailbox depth, in a stream of responses. The list is whole once the stream ends OK. `limit`, if set, is how many to send at most, and `more` in the last response says that others match. With an `order`, the first of them by it, and with `pids`, only those (below) |
 | `GetProcess` | One process, by PID or name. Ask for `inspect` to get its `proc.WithInspect` map too. The process makes the map on its own goroutine, between messages; `inspect_error` says why the map is empty, when it is |
 | `Send`, `Call`, `Exit` | Actions on a process, if allowed (below) |
 | `Watch` | The node's events as they happen, from where the client asks |
+
+A node's `mailboxes` say how many processes hold mail and how many items in
+all, and which process has the most, which is nearest its
+`proc.WithMailboxLimit`, and whose oldest has waited longest. One with fewer
+than 10 items is not told as nearest its limit until they have waited 100 ms.
+An inspect older than they are leaves them out, which a client tells from
+none.
 
 A list with an `order` has the processes with the most of it, as many as
 its `limit`, which it needs, of 1000 at most. Those with none of it are
@@ -193,6 +200,9 @@ A client gets a refusal, never service at production traffic's expense:
 - A sorted list reads each process once too, and holds those it will send,
   1000 at most. The 50 deepest mailboxes of 100,000 processes take 13 to
   20 ms, and the 50 oldest messages 25 ms at worst.
+- A `GetNode` with `include_mailboxes` looks at every mailbox: 10 µs for 1,000
+  processes, 5 ms for 100,000. The node does so for one client at a time, and
+  another waits.
 - A list of some PIDs reads those processes alone: 50 take 0.04 ms, however
   many the node runs.
 - A console's stream runs at most 64 requests at once; one more is

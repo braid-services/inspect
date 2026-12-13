@@ -19,8 +19,9 @@ import (
 )
 
 // GetNode is the node's snapshot, with what the Inspector serves and the
-// position of the last event before it.
-func (in *Inspector) GetNode(_ context.Context, req *inspectv1.GetNodeRequest) (*inspectv1.GetNodeResponse, error) {
+// position of the last event before it. The mailboxes are looked at for one
+// client at a time.
+func (in *Inspector) GetNode(ctx context.Context, req *inspectv1.GetNodeRequest) (*inspectv1.GetNodeResponse, error) {
 	n := in.node.Load()
 	resp := &inspectv1.GetNodeResponse{Position: in.position(n), Server: in.server()}
 	info := n.Info()
@@ -30,6 +31,16 @@ func (in *Inspector) GetNode(_ context.Context, req *inspectv1.GetNodeRequest) (
 	resp.Node = nodeInfoTo(info)
 	if !req.GetExcludeMembers() {
 		resp.Node.Members = membersTo(n.Members())
+	}
+	if req.GetIncludeMailboxes() {
+		select {
+		case in.looks <- struct{}{}:
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		mailboxes := n.Mailboxes()
+		<-in.looks
+		resp.Node.Mailboxes = mailboxesTo(mailboxes)
 	}
 	resp.Time = timestamppb.Now()
 	return resp, nil

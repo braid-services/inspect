@@ -104,6 +104,24 @@ message NodeInfo {
   // What the node's Membership reports up, by name, the node among them
   // once it reports it; none without a Membership.
   repeated Member members = 8;
+  // If asked for: an Inspector that does not know them leaves them out.
+  Mailboxes mailboxes = 9;
+}
+
+// Mailboxes says how a node's processes keep up with what they are sent.
+message Mailboxes {
+  // How many processes have a mailbox that is not empty.
+  uint32 holding = 1;
+  // How many items all mailboxes hold.
+  uint64 queued = 2;
+  // The process with the most items; the one nearest its Mailbox.limit, of
+  // those with 10 items or more, or an oldest_age of 100ms or more; and the
+  // one with the greatest oldest_age. Of those alike it is the first by PID.
+  // Each is absent if no process is so, and has the depth and the oldest_age
+  // that it was picked for, and its name, label and type cut to 1 KiB.
+  ProcessInfo deepest = 3;
+  ProcessInfo fullest = 4;
+  ProcessInfo oldest = 5;
 }
 
 // What an Inspector serves.
@@ -200,6 +218,8 @@ message GetNodeRequest {
   bool exclude_links = 1;
   // Leave NodeInfo.members out, which every node of a cluster lists alike.
   bool exclude_members = 2;
+  // Put NodeInfo.mailboxes in, for which the node looks at each mailbox.
+  bool include_mailboxes = 3;
 }
 
 message GetNodeResponse {

@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -96,6 +97,69 @@ func TestGetNodeMembers(t *testing.T) {
 		}
 		if want := "a#0 map[], z#3 map[braid.inspect.addr:z:9000 zone:eu-1]"; strings.Join(got, ", ") != want {
 			t.Fatalf("members %q, want %q", got, want)
+		}
+	})
+}
+
+// The mailboxes of a node are as proc has them, for a client that asks.
+func TestGetNodeMailboxes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := cluster(t, nil, nil, "a")
+		n := c.Node("a")
+		get := func(include bool) *inspectv1.Mailboxes {
+			t.Helper()
+			r, err := client(c, "a").GetNode(t.Context(), &inspectv1.GetNodeRequest{IncludeMailboxes: include})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return r.GetNode().GetMailboxes()
+		}
+		if m := get(true); !proto.Equal(m, &inspectv1.Mailboxes{}) || m == nil {
+			t.Fatalf("of a node with no mail: %v", m)
+		}
+		var pids []proc.PID
+		for i, items := range []int{1, 9, 30} { // the oldest, the fullest and the deepest
+			w, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error { <-p.Context().Done(); return nil }, proc.WithMailboxLimit([]int{0, 10, 100}[i]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pids = append(pids, w.PID())
+			for range items {
+				if err := w.Send(t.Context(), n, ping(0)); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Second)
+			}
+		}
+		m := get(true)
+		if m.GetHolding() != 3 || m.GetQueued() != 40 {
+			t.Fatalf("%v", m)
+		}
+		for i, got := range []*inspectv1.ProcessInfo{m.GetOldest(), m.GetFullest(), m.GetDeepest()} {
+			want, err := client(c, "a").GetProcess(t.Context(), &inspectv1.GetProcessRequest{Target: byPID(pids[i])})
+			if err != nil || !proto.Equal(got, want.GetProcess()) {
+				t.Errorf("%d: %v, want %v (%v)", i, got, want.GetProcess(), err)
+			}
+		}
+		if m := get(false); m != nil {
+			t.Fatalf("not asked for: %v", m)
+		}
+		// However long its label, a process does not make its node unreadable.
+		w, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error { <-p.Context().Done(); return nil }, proc.WithLabel(strings.Repeat("l", 2<<20)), proc.WithName(strings.Repeat("n", 2<<10)), proc.WithMailboxLimit(31))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 31 {
+			if err := w.Send(t.Context(), n, ping(0)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Second)
+		m = get(true)
+		for _, p := range []*inspectv1.ProcessInfo{m.GetDeepest(), m.GetFullest()} {
+			if p.GetPid().GetId() != w.PID().ID || p.GetLabel() != strings.Repeat("l", 1<<10) || p.GetName() != strings.Repeat("n", 1<<10) {
+				t.Errorf("%v, with a label of %d bytes and a name of %d", p.GetPid(), len(p.GetLabel()), len(p.GetName()))
+			}
 		}
 	})
 }

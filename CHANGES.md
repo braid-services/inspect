@@ -31,6 +31,10 @@ fixed.
   if none hold mail, and 20 ms if all do, where the whole list takes 82 ms.
 - `ListProcesses` takes `pids`, and then is of those processes alone, 1000 at
   most: 50 take the node 0.04 ms, however many it runs.
+- `GetNode` takes `include_mailboxes`, and then says how the node's processes
+  keep up with their mail: how many hold some, how much, and which has the
+  most, which is nearest its limit and whose has waited longest
+  (`NodeInfo.mailboxes`). It takes a node of 100,000 processes 5 ms.
 - `ProcessInfo` shows the calls a process is waiting on, the 16 oldest
   (`calls`), and how many calls to it are not answered (`unanswered`).
 

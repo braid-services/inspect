@@ -95,6 +95,22 @@ func nodeInfoTo(n proc.NodeInfo) *inspectv1.NodeInfo {
 	return out
 }
 
+// mailboxesTo cuts what an application names a process by: a node that has no
+// use for its mailboxes must not be unreadable for them.
+func mailboxesTo(m proc.MailboxesInfo) *inspectv1.Mailboxes {
+	some := func(p proc.Info) *inspectv1.ProcessInfo {
+		if p.PID == (proc.PID{}) {
+			return nil // no process is so
+		}
+		p.Name, p.Label, p.Type = clip(p.Name), clip(p.Label), clip(p.Type)
+		return processInfoTo(p)
+	}
+	return &inspectv1.Mailboxes{
+		Holding: uint32(m.Holding), Queued: uint64(m.Queued),
+		Deepest: some(m.Deepest), Fullest: some(m.Fullest), Oldest: some(m.Oldest),
+	}
+}
+
 func memberTo(m proc.Member) *inspectv1.Member {
 	return &inspectv1.Member{
 		Id:       nodeIDTo(proc.NodeID{Name: m.Name, Incarnation: m.Incarnation}),

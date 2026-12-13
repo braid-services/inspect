@@ -156,6 +156,16 @@ bug pidsUnbounded - $server 's/if len\(ps\) > maxPIDs \{/if false {/'
 bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tbytes = proto\.Size\(info\)\n//s'
 # Lists at once are not capped.
 bug uncappedLists - $server 's/\tselect \{\n\tcase in\.lists <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.lists \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d lists run already", cap\(in\.lists\)\)\n\t\}\n//'
+# The node looks at its mailboxes for every client that asks at once.
+bug looksAtOnce - $server 's/\t\tselect \{\n\t\tcase in\.looks <- .*?\n\t\t\}\n//s; s/\t\t<-in\.looks\n//'
+# It looks at them for one that does not ask.
+bug mailboxesUnasked - $server 's/if req\.GetIncludeMailboxes\(\) \{/if true {/'
+# The fullest mailbox is said to be the deepest.
+bug fullestIsDeepest - $convert 's/Fullest: some\(m\.Fullest\)/Fullest: some(m.Deepest)/'
+# A process with a long label makes its node too large to say anything.
+bug longLabelsOfMailboxes - $convert 's/clip\(p\.Label\)/p.Label/'
+# No process is shown as one with no PID.
+bug noneIsSome - $convert 's/\t\tif p\.PID == \(proc\.PID\{\}\) \{/\t\tif false {/'
 # A list that could not send one of its responses ends as a whole one.
 bug partAsWhole - $server 's/(\n\t\t\tif err := c\.flush\(\); err != nil \{\n\t\t\t\treturn) err\n/$1 nil\n/; s/\n\treturn c\.flush\(\)\n/\n\t_ = c.flush()\n\treturn nil\n/'
 # Nor does a sorted one say so.

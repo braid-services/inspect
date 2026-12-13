@@ -260,7 +260,7 @@ func fuzzRequest(o *ops, id uint64, targets []*inspectv1.Target) *inspectv1.ToNo
 	body, _ := anypb.New(wrapperspb.Int64(1))
 	switch o.next() % 9 {
 	case 0:
-		f.Request = &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}
+		f.Request = &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{IncludeMailboxes: true}}
 	case 1:
 		b := o.next()
 		f.Request = &inspectv1.ToNode_ListProcesses{ListProcesses: &inspectv1.ListProcessesRequest{Limit: uint32(b % 3), Order: inspectv1.Order(b / 3 % 6)}}

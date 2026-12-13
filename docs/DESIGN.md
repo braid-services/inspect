@@ -194,6 +194,14 @@ since its age would be that at the moment its process was read. There is no
 order by messages a second, as proc counts only totals, and a rate would take
 two readings.
 
+`GetNode` says how the node's processes keep up with their mail if its client
+asks, as it looks at every mailbox for it, with proc's `Node.Mailboxes`. A
+console asks with each sample, of every node, so it is not left to a list. One
+look runs at a time, whoever asks: a client that asks in a loop takes one
+core, as it would of any other request, and not one for each of 64. Others
+wait and are not refused, since a `GetNode` refused would cost a console the
+rest of its answer.
+
 A list with `pids` is of those processes alone. A client that shows some rows
 of a large node asks for their numbers again and again, and neither a request
 each nor a list of every process would do. They are a list, and not a method
