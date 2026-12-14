@@ -181,30 +181,37 @@ func matches(p proc.Info, req *inspectv1.ListProcessesRequest) bool {
 // MaxInspects run at once.
 func (in *Inspector) GetProcess(ctx context.Context, req *inspectv1.GetProcessRequest) (*inspectv1.GetProcessResponse, error) {
 	n := in.node.Load()
-	pid, err := local(n, req.GetTarget())
+	info, err := find(n, req.GetTarget())
 	if err != nil {
 		return nil, err
-	}
-	info, ok := n.Process(pid)
-	if !ok {
-		return nil, status.Errorf(codes.NotFound, "inspect: no process %s", pid)
 	}
 	resp := &inspectv1.GetProcessResponse{Process: processInfoTo(info)}
 	if !req.GetInspect() {
 		return resp, nil
 	}
-	select {
-	case in.inspects <- struct{}{}:
-		defer func() { <-in.inspects }()
-	default:
-		return nil, status.Errorf(codes.ResourceExhausted, "inspect: %d inspect calls run already", cap(in.inspects))
+	done, err := in.inspecting()
+	if err != nil {
+		return nil, err
 	}
-	wait := min(cmp.Or(max(req.GetInspectTimeout().AsDuration(), 0), defaultInspectWait), maxInspectWait)
-	ictx, cancel := context.WithTimeout(ctx, wait)
+	defer done()
+	ctx, cancel := context.WithTimeout(ctx, inspectWait(req.GetInspectTimeout()))
 	defer cancel()
-	m, err := n.Inspect(ictx, pid)
+	m, err := n.Inspect(ctx, info.PID)
 	resp.Inspect, resp.InspectError = textMap(m), errText(err)
 	return resp, nil
+}
+
+// find is the process of this node that t names.
+func find(n *proc.Node, t *inspectv1.Target) (proc.Info, error) {
+	pid, err := local(n, t)
+	if err != nil {
+		return proc.Info{}, err
+	}
+	info, ok := n.Process(pid)
+	if !ok {
+		return proc.Info{}, status.Errorf(codes.NotFound, "inspect: no process %s", pid)
+	}
+	return info, nil
 }
 
 // localPID is the PID p, of a process of this node. One of another node is

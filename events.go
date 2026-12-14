@@ -71,6 +71,7 @@ func (r *ring) after(seq uint64, n int) (evs []event, oldest uint64, grown <-cha
 // hooks turn what the node reports into events.
 type hooks struct {
 	events *ring
+	asked  *questions
 }
 
 func (h hooks) onSpawn(info proc.Info) {
@@ -86,6 +87,9 @@ func (h hooks) onExit(info proc.Info, reason string) {
 }
 
 func (h hooks) onDeadLetter(from, to proc.PID, body proto.Message, reason string) {
+	if h.asked.sent(to, body) {
+		return // a query, whose client is told, is no event
+	}
 	h.events.add(inspectv1.EventKind_EVENT_KIND_DEAD_LETTER, &inspectv1.Event{
 		Kind: &inspectv1.Event_DeadLetter{DeadLetter: &inspectv1.DeadLetter{
 			From: from.Proto(), To: to.Proto(), Type: string(proto.MessageName(body)), Reason: text(reason),

@@ -35,6 +35,18 @@ fixed.
   keep up with their mail: how many hold some, how much, and which has the
   most, which is nearest its limit and whose has waited longest
   (`NodeInfo.mailboxes`). It takes a node of 100,000 processes 5 ms.
+- `Query` sends a process a message that only asks, and returns its answer. It
+  is no action, so it is neither logged nor an event. `AllowQueries` says which
+  messages, to the processes with which label; none by default. A process has
+  one query at a time to answer, so a page that asks a stuck one does not fill
+  its mailbox.
+- `AllowCalls` allows a `Call` with the messages it names, of the processes
+  with a label, where `AllowActions` also allows any other message, `Send` and
+  `Exit`, of every process. `GetNode` and the Hello say what is allowed
+  (`Server.calls`, `Server.queries`).
+- A process is told who asked: what a `Query`, a `Send` or a `Call` brings it
+  has the caller that an action is logged with in its metadata, under
+  `CallerKey`.
 - `ProcessInfo` shows the calls a process is waiting on, the 16 oldest
   (`calls`), and how many calls to it are not answered (`unanswered`).
 

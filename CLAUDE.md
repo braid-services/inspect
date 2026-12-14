@@ -20,8 +20,8 @@ is frozen: nothing is fixed there. What may come next is under "Later" in
   enforced here.
 - **A node's cost is bounded whatever a client asks.** Hooks run in
   constant time and never block; events go to one ring, whose memory does
-  not grow with watchers; watches, inspect calls and lists at once, and waits
-  have caps. A client that asks for more is refused, not served at
+  not grow with watchers; watches, inspect calls, queries and lists at once,
+  and waits have caps. A client that asks for more is refused, not served at
   production traffic's expense.
 - **Every promise is checked from outside**, by a test, and the ring's by
   the fuzzer on every run. One that rests on proc names the proc invariant

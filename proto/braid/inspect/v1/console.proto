@@ -13,9 +13,9 @@ option go_package = "braid.services/inspect/proto/braid/inspect/v1;inspectv1";
 // ID, and the node answers each with frames of that ID: a request's answer,
 // or a list's or a watch's responses then its End. The node sends a Hello first, and
 // then nothing it is not asked for. The node answers for itself alone, as
-// an Inspector does, within the same limits; an action is refused unless
-// the node allows actions, and is logged under the caller the console
-// names. A node that stops runs no more requests: it ends those it runs,
+// an Inspector does, within the same limits; a query or an action is refused
+// unless the node allows it, and an action is logged under the caller the
+// console names. A node that stops runs no more requests: it ends those it runs,
 // then closes its side of the stream; the console then ends the stream,
 // or the node does once 10s have passed since it stopped.
 service Console {
@@ -29,8 +29,9 @@ message ToNode {
   // one still running has, unless the node has stopped, when it drops
   // each request it reads.
   uint64 id = 1;
-  // Who the console acts for: the caller an action is logged with. Empty
-  // is the console's target, as the node dialed it.
+  // Who the console acts for: the caller an action is logged with, and whose
+  // name a process is told. Empty is the console's target, as the node dialed
+  // it.
   string caller = 2;
   oneof request {
     GetNodeRequest get_node = 3;
@@ -44,6 +45,7 @@ message ToNode {
     // frame: once the node has taken the cancel, no other first but the
     // one it may be sending. One of no running request is ignored.
     Cancel cancel = 10;
+    QueryRequest query = 11;
   }
 }
 
@@ -67,6 +69,7 @@ message FromNode {
     ExitResponse exit = 8;
     WatchResponse watch = 9;
     End end = 10;
+    QueryResponse query = 11;
   }
 }
 

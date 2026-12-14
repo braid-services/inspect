@@ -286,6 +286,10 @@ func (t *tunnel) handler(id uint64, f *inspectv1.ToNode) func(context.Context) *
 		return unary(in.GetProcess, r.GetProcess, func(a *inspectv1.GetProcessResponse) *inspectv1.FromNode {
 			return &inspectv1.FromNode{Answer: &inspectv1.FromNode_GetProcess{GetProcess: a}}
 		})
+	case *inspectv1.ToNode_Query:
+		return unary(in.Query, r.Query, func(a *inspectv1.QueryResponse) *inspectv1.FromNode {
+			return &inspectv1.FromNode{Answer: &inspectv1.FromNode_Query{Query: a}}
+		})
 	case *inspectv1.ToNode_Send:
 		return unary(in.Send, r.Send, func(a *inspectv1.SendResponse) *inspectv1.FromNode {
 			return &inspectv1.FromNode{Answer: &inspectv1.FromNode_Send{Send: a}}

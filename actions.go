@@ -28,6 +28,12 @@ var reserved = []string{
 	proc.ReasonType, proc.ReasonDenied, proc.ReasonMailboxFull,
 }
 
+// CallerKey is the metadata that tells a process who asked: the message of a
+// client's Query, Send or Call carries it (proc.MetadataFrom), with the caller
+// that an action is logged with, which may be empty. As all metadata, it goes
+// on with what the process sends as it handles the message.
+const CallerKey = "braid.inspect.caller"
+
 // maxText bounds what of a client's goes into an event: an Exit's reason,
 // and the caller's name, or an error's text, cut to it.
 const maxText = 1024
@@ -45,14 +51,19 @@ func (in *Inspector) Send(ctx context.Context, req *inspectv1.SendRequest) (*ins
 		return nil, err
 	}
 	a := &inspectv1.Action{Method: "send", Target: pid.Proto(), Type: string(proto.MessageName(b))}
-	return &inspectv1.SendResponse{}, in.act(ctx, a, func() error { return proc.AddrOf[proto.Message](pid).Send(ctx, n, b) })
+	return &inspectv1.SendResponse{}, in.act(ctx, a, func(ctx context.Context) error { return proc.AddrOf[proto.Message](pid).Send(ctx, n, b) })
 }
 
-// Call calls a process of the node, for at most maxCallWait.
+// Call calls a process of the node, for at most maxCallWait, if AllowActions
+// or AllowCalls allows it.
 func (in *Inspector) Call(ctx context.Context, req *inspectv1.CallRequest) (*inspectv1.CallResponse, error) {
-	n, pid, err := in.target(req.GetTarget())
+	n := in.node.Load()
+	p, err := find(n, req.GetTarget())
 	if err != nil {
 		return nil, err
+	}
+	if !in.actions && !in.calls.allow(p, req.GetBody()) {
+		return nil, status.Errorf(codes.PermissionDenied, "inspect: this node allows no call %q of a process labelled %q (AllowCalls, AllowActions)", req.GetBody().MessageName(), p.Label)
 	}
 	b, err := body(req.GetBody())
 	if err != nil {
@@ -61,18 +72,24 @@ func (in *Inspector) Call(ctx context.Context, req *inspectv1.CallRequest) (*ins
 	ctx, cancel := context.WithTimeout(ctx, maxCallWait)
 	defer cancel()
 	var answer *anypb.Any
-	a := &inspectv1.Action{Method: "call", Target: pid.Proto(), Type: string(proto.MessageName(b))}
-	err = in.act(ctx, a, func() error {
-		resp, err := proc.AddrOf[proto.Message](pid).Call[proto.Message](ctx, n, b)
-		if err != nil {
-			return err
-		}
-		if answer, err = anypb.New(resp); err != nil {
-			return &answerError{err}
-		}
-		return nil
+	a := &inspectv1.Action{Method: "call", Target: p.PID.Proto(), Type: string(proto.MessageName(b))}
+	err = in.act(ctx, a, func(ctx context.Context) (err error) {
+		answer, err = encoded(proc.AddrOf[proto.Message](p.PID).Call[proto.Message](ctx, n, b))
+		return err
 	})
 	return &inspectv1.CallResponse{Body: answer}, err
+}
+
+// encoded is what a call returned, its answer encoded.
+func encoded(resp proto.Message, err error) (*anypb.Any, error) {
+	if err != nil {
+		return nil, err
+	}
+	answer, err := anypb.New(resp)
+	if err != nil {
+		return nil, &answerError{err}
+	}
+	return answer, nil
 }
 
 // answerError is a call's answer that does not encode.
@@ -95,24 +112,18 @@ func (in *Inspector) Exit(ctx context.Context, req *inspectv1.ExitRequest) (*ins
 		return nil, status.Errorf(codes.InvalidArgument, "inspect: a reason of %d bytes, over %d", len(reason), maxText)
 	}
 	a := &inspectv1.Action{Method: "exit", Target: pid.Proto(), Reason: text(reason)}
-	return &inspectv1.ExitResponse{}, in.act(ctx, a, func() error { return n.Exit(ctx, pid, reason) })
+	return &inspectv1.ExitResponse{}, in.act(ctx, a, func(ctx context.Context) error { return n.Exit(ctx, pid, reason) })
 }
 
-// target is the node and the PID of the process of it an action is for,
-// once actions are allowed and the process found.
+// target is the node and the PID of the process of it a Send or an Exit is
+// for, once actions are allowed and the process found.
 func (in *Inspector) target(t *inspectv1.Target) (*proc.Node, proc.PID, error) {
 	if !in.actions {
 		return nil, proc.PID{}, status.Error(codes.PermissionDenied, "inspect: this node allows no actions (AllowActions)")
 	}
 	n := in.node.Load()
-	pid, err := local(n, t)
-	if err != nil {
-		return nil, proc.PID{}, err
-	}
-	if _, ok := n.Process(pid); !ok {
-		return nil, proc.PID{}, status.Errorf(codes.NotFound, "inspect: no process %s", pid)
-	}
-	return n, pid, nil
+	p, err := find(n, t)
+	return n, p.PID, err
 }
 
 // body is what a request carries, decoded.
@@ -124,11 +135,13 @@ func body(a *anypb.Any) (proto.Message, error) {
 	return m, nil
 }
 
-// act runs an action, logs it and adds it to the events, with its caller
-// and how it ended, and returns how it failed as a status.
-func (in *Inspector) act(ctx context.Context, a *inspectv1.Action, run func() error) error {
-	err := run()
-	a.Caller, a.Error = clip(in.callerOf(ctx)), clip(errText(err))
+// act runs an action with a ctx that tells its caller, logs it and adds it to
+// the events, with its caller and how it ended, and returns how it failed as a
+// status.
+func (in *Inspector) act(ctx context.Context, a *inspectv1.Action, run func(context.Context) error) error {
+	ctx, a.Caller = in.told(ctx)
+	err := run(ctx)
+	a.Error = clip(errText(err))
 	in.log.LogAttrs(ctx, slog.LevelInfo, "inspect: action",
 		slog.String("method", a.GetMethod()), slog.String("caller", a.GetCaller()),
 		slog.String("target", proc.PIDFromProto(a.GetTarget()).String()), slog.String("type", a.GetType()),
@@ -140,8 +153,15 @@ func (in *Inspector) act(ctx context.Context, a *inspectv1.Action, run func() er
 	return nil
 }
 
-// callerOf is who asked for an action: as the console names them, over a
-// console's stream, or else as WithCaller reads them.
+// told is ctx for what a client's request sends a process, which it tells the
+// caller, and the caller.
+func (in *Inspector) told(ctx context.Context) (context.Context, string) {
+	caller := clip(in.callerOf(ctx))
+	return proc.WithMetadata(ctx, proc.Metadata{CallerKey: caller}), caller
+}
+
+// callerOf is who asked: as the console names them, over a console's stream,
+// or else as WithCaller reads them.
 func (in *Inspector) callerOf(ctx context.Context) string {
 	if c, ok := ctx.Value(consoleCaller{}).(string); ok {
 		return c

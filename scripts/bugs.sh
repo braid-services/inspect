@@ -117,6 +117,8 @@ events=events.go
 tunnel=tunnel.go
 server=server.go
 actions=actions.go
+query=query.go
+inspect=inspect.go
 convert=convert.go
 top=top.go
 target=FuzzWatch
@@ -131,6 +133,54 @@ bug snapshotFirst - $server 's/next: &inspectv1\.ListProcessesResponse\{Position
 bug blockingHook - $events 's/\tclose\(r\.grown\)\n\tr\.grown = make\(chan struct\{\}\)\n/\tr.mu.Unlock()\n\tr.grown <- struct{}{}\n\tr.mu.Lock()\n/'
 # An action runs without AllowActions.
 bug actionsByDefault - $actions 's/\tif !in\.actions \{/\tif false \&\& !in.actions {/'
+# AllowCalls allows its messages to every process.
+bug callsOfAnyLabel - $query 's/\treturn gs\[grant\{p\.Label, body\.MessageName\(\)\}\]\n/\tfor g := range gs {\n\t\tif g.message == body.MessageName() {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n/'
+# It allows every message to the processes of its label.
+bug callsOfAnyMessage - $query 's/\treturn gs\[grant\{p\.Label, body\.MessageName\(\)\}\]\n/\tfor g := range gs {\n\t\tif g.label == p.Label {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n/'
+# It allows Send and Exit too.
+bug callsAllowActions - $actions 's/\tif !in\.actions \{/\tif !in.actions \&\& len(in.calls) == 0 {/'
+# It allows a Query, which is not logged.
+bug callsAllowQueries - $query 's/if !in\.queries\.allow/if !in.calls.allow(p, req.GetBody()) \&\& !in.queries.allow/'
+# And so does AllowActions.
+bug actionsAllowQueries - $query 's/if !in\.queries\.allow/if !in.actions \&\& !in.queries.allow/'
+# A client is told that it may call with what it may query with.
+bug queriesSaidAsCalls - $inspect 's/allowedTo\(in\.calls\)/allowedTo(in.queries)/'
+# A query is logged, and is an event.
+bug queryIsAnAction - $query 's/(\tgo func\(\) \{\n)/\t_ = in.act(ctx, \&inspectv1.Action{Method: "query", Target: p.PID.Proto()}, func(context.Context) error { return nil })\n$1/'
+# A process is sent a query while it has one to answer.
+bug queriesPileUp - $query 's/\tcase <-q\.turn:\n/\tdefault:\n/'
+# The last of its line is sent it first.
+bug lastInLineFirst - $query 's/close\(line\[0\]\.turn\)/close(line[len(line)-1].turn)/'
+# A process is sent the query of a client that has given up already.
+bug cancelledAsked - $query 's/\tcase <-q\.turn:\n\t\tif ctx\.Err\(\) == nil \{/\tcase <-q.turn:\n\t\tif true {/'
+# A query whose client has given up is forgotten, though its process has it.
+bug queryForgotten - $query 's/patient\{ctx, n\}/ctx/'
+# Its process is not told when its client gives up.
+bug queryDeadlineUntold - $query 's/patient\{ctx, n\}/patient{context.WithoutCancel(ctx), n}/'
+# It waits for its answer once its node has stopped, for as long as its
+# process runs.
+bug queryOutlivesNode - $query 's/return p\.node\.Stopped\(\)/return nil/; s/\tif stopped\(p\.node\) \{/\tif false {/'
+# However many wait for a process to answer the query before.
+bug waitersUncapped - $query 's/case qs\.waiting == most:/case false:/'
+# One that has waited is counted for good.
+bug waitersKept - $query 's/\tqs\.waiting--\n//'
+# However many processes have a query to answer.
+bug questionsUncapped - $query 's/len\(line\) == 0 && len\(qs\.of\) == maxQuestions/false/'
+# Those that wait for a process to answer the query before are counted as if
+# they were asking it.
+bug waitersCapped - $query 's/\tif err := (in\.asked\.put\([^\n]*\)); err != nil \{/\twaits, err := in.inspecting()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\terr = $1\n\twaits()\n\tif err != nil {/'
+# A process whose query was one too many is sent no other.
+bug refusedQueryKept - $query 's/\t\tin\.asked\.end\(p\.PID, q\)\n(\t\treturn nil, err\n)/$1/'
+# So is one whose query met a panic in WithCaller's func.
+bug callerPanicKept - $query 's/\tctx, _ = in\.told\(ctx\)\n//; s/\tdone, err := in\.inspecting\(\)\n/\tctx, _ = in.told(ctx)\n\tdone, err := in.inspecting()\n/'
+# A panic in a hook is not told.
+bug hookPanicHidden - $query 's/\tif panicked != nil \{/\tif false {/'
+# A query that its process cannot take is an event.
+bug queryDeadLetters - $events 's/\tif h\.asked\.sent\(to, body\) \{/\tif false {/'
+# So is nothing else that a process with a query to answer cannot take.
+bug deadLettersHidden - $query 's/return len\(line\) > 0 && line\[0\]\.body == body/return len(line) > 0/'
+# A process is not told who asked.
+bug callerUntold - $actions 's/\treturn proc\.WithMetadata\(ctx, proc\.Metadata\{CallerKey: caller\}\), caller\n/\treturn ctx, caller\n/'
 # A target on another node is looked up as one of this node.
 bug remoteTarget - $server 's/\tif pid\.Node != n\.ID\(\)\.Name \{/\tif false \&\& pid.Node != n.ID().Name {/'
 # A list goes on past the limit its client gave.
@@ -148,7 +198,7 @@ bug pidsAmongAll - $server 's/for _, pid := range pids \{\n\t\t\tif p, runs := n
 # It names one twice, and has it twice.
 bug pidsTwice - $server 's/return slices\.Compact\(pids\), nil/return pids, nil/'
 # It is in the order its PIDs came in.
-bug pidsAsGiven - $server 's/\tslices\.SortFunc\(pids, .*?\n\t\}\)\n//s'
+bug pidsAsGiven - $server 's/\tslices\.SortFunc\(pids, .*?\n\t\}\)\n//s; s/\t"cmp"\n//'
 # It names however many its client sends.
 bug pidsUnbounded - $server 's/if len\(ps\) > maxPIDs \{/if false {/'
 # The process that a response has no room for goes into the next as it was
@@ -190,7 +240,9 @@ bug ageAsRead - $top 's/math\.MaxInt64 - p\.Calls\[0\]\.Since\.UnixNano\(\)[^\n]
 # A list by the age of a message is by how many there are.
 bug wrongOrder - $top 's/int64\(p\.Mailbox\.OldestAge\)/int64(p.Mailbox.Depth)/'
 # Inspect calls at once are not capped.
-bug uncappedInspects - $server 's/\tselect \{\n\tcase in\.inspects <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.inspects \}\(\)\n\tdefault:\n\t\treturn nil, status\.Errorf\(codes\.ResourceExhausted, "inspect: %d inspect calls run already", cap\(in\.inspects\)\)\n\t\}\n//'
+bug uncappedInspects - $query 's/\tselect \{\n\tcase in\.inspects <- struct\{\}\{\}:\n.*?\n\t\}\n\}/\treturn func() {}, nil\n}/s'
+# A query or an inspect call waits as long as its client says.
+bug inspectsWaitLong - $query 's/min\((cmp\.Or\(.*?\)), maxInspectWait\)/$1/'
 # Watches at once are not capped.
 bug uncappedWatches - $events 's/\tselect \{\n\tcase in\.watches <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.watches \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d watches run already", cap\(in\.watches\)\)\n\t\}\n//'
 # A watch outlives its node.

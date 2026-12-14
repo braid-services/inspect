@@ -433,8 +433,8 @@ func TestGetProcess(t *testing.T) {
 // Guards I10.
 func TestRemoteTargetRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c := cluster(t, []inspect.Option{inspect.AllowActions()}, nil, "a", "b")
-		w, err := c.Node("b").Spawn(waiting, proc.WithName("w"))
+		c := cluster(t, []inspect.Option{inspect.AllowActions(), inspect.AllowQueries("w", ping(0))}, nil, "a", "b")
+		w, err := c.Node("b").Spawn(waiting, proc.WithName("w"), proc.WithLabel("w"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,6 +443,10 @@ func TestRemoteTargetRefused(t *testing.T) {
 		for name, call := range map[string]func() error{
 			"get": func() error {
 				_, err := ic.GetProcess(t.Context(), &inspectv1.GetProcessRequest{Target: byPID(w.PID())})
+				return err
+			},
+			"query": func() error {
+				_, err := ic.Query(t.Context(), &inspectv1.QueryRequest{Target: byPID(w.PID()), Body: body})
 				return err
 			},
 			"send": func() error {

@@ -34,9 +34,9 @@ const (
 // ID, and the node answers each with frames of that ID: a request's answer,
 // or a list's or a watch's responses then its End. The node sends a Hello first, and
 // then nothing it is not asked for. The node answers for itself alone, as
-// an Inspector does, within the same limits; an action is refused unless
-// the node allows actions, and is logged under the caller the console
-// names. A node that stops runs no more requests: it ends those it runs,
+// an Inspector does, within the same limits; a query or an action is refused
+// unless the node allows it, and an action is logged under the caller the
+// console names. A node that stops runs no more requests: it ends those it runs,
 // then closes its side of the stream; the console then ends the stream,
 // or the node does once 10s have passed since it stopped.
 type ConsoleClient interface {
@@ -73,9 +73,9 @@ type Console_ConnectClient = grpc.BidiStreamingClient[FromNode, ToNode]
 // ID, and the node answers each with frames of that ID: a request's answer,
 // or a list's or a watch's responses then its End. The node sends a Hello first, and
 // then nothing it is not asked for. The node answers for itself alone, as
-// an Inspector does, within the same limits; an action is refused unless
-// the node allows actions, and is logged under the caller the console
-// names. A node that stops runs no more requests: it ends those it runs,
+// an Inspector does, within the same limits; a query or an action is refused
+// unless the node allows it, and an action is logged under the caller the
+// console names. A node that stops runs no more requests: it ends those it runs,
 // then closes its side of the stream; the console then ends the stream,
 // or the node does once 10s have passed since it stopped.
 type ConsoleServer interface {

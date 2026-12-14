@@ -31,7 +31,7 @@ own, apart from proc's links: that port is firewalled, authenticated and
 limited on its own.
 
 ```go
-in := inspect.New() // inspect.AllowActions() to allow Send, Call and Exit
+in := inspect.New() // reads alone; see Queries and Actions for what else it may allow
 node, err := proc.NewNode(proc.Config{
 	// ...
 	Hooks: []proc.Hooks{in.Hooks(), otherHooks},
@@ -62,7 +62,7 @@ A `Membership` that reports no metadata, such as proc's
 
 A console outside the cluster's network cannot dial in, so each node
 connects out to it and serves its own Inspector on that stream, with
-the same requests, limits and `AllowActions` as on its port:
+the same requests, limits and permissions as on its port:
 
 ```go
 go func() {
@@ -91,18 +91,19 @@ done or the node has stopped. gRPC dials through the proxy that
 A console is anything that serves `braid.inspect.v1.Console`
 ([console.proto](proto/braid/inspect/v1/console.proto)): it sends
 requests, each with an ID, and the node answers each with frames of that
-ID. The node trusts the console's word for who acts: an action is logged
-under the caller the console names. The node pings an idle connection
-each minute, which a gRPC server takes once its
-`keepalive.EnforcementPolicy`'s `MinTime` is under a minute.
+ID. The node trusts the console's word for who asks: an action is logged
+under the caller the console names, and a process is told that name. The
+node pings an idle connection each minute, which a gRPC server takes once
+its `keepalive.EnforcementPolicy`'s `MinTime` is under a minute.
 
 ## What it answers
 
 | RPC | Answers |
 | --- | --- |
-| `GetNode` | The node: its ID, process count, totals, links and members. With `include_mailboxes`, how its processes keep up with their mail (below). Also what this Inspector serves: its version and proc's, whether actions are allowed, the ring's size and the caps |
+| `GetNode` | The node: its ID, process count, totals, links and members. With `include_mailboxes`, how its processes keep up with their mail (below). Also what this Inspector serves: its version and proc's, what is allowed, the ring's size and the caps |
 | `ListProcesses` | The node's processes in PID order, filtered by name, label, state or mailbox depth, in a stream of responses. The list is whole once the stream ends OK. `limit`, if set, is how many to send at most, and `more` in the last response says that others match. With an `order`, the first of them by it, and with `pids`, only those (below) |
 | `GetProcess` | One process, by PID or name. Ask for `inspect` to get its `proc.WithInspect` map too. The process makes the map on its own goroutine, between messages; `inspect_error` says why the map is empty, when it is |
+| `Query` | What a process answers a message that only asks, if allowed (below) |
 | `Send`, `Call`, `Exit` | Actions on a process, if allowed (below) |
 | `Watch` | The node's events as they happen, from where the client asks |
 
@@ -159,10 +160,35 @@ shows its process. A sorted list is read whole before its first response.
 A watch ends once the node has stopped, with Unavailable, after the node's
 last event.
 
+## Queries
+
+A `proc.WithInspect` map is text. A process that has more to say answers a
+message, and `Query` asks it: braid.services/flags's `Describe`, say, which
+returns each flag with its type, bounds and value. An Inspector allows none
+until the application names the messages, for the processes with a label:
+
+```go
+in := inspect.New(
+	inspect.AllowQueries(flags.ProcessLabel, &flagsv1.Describe{}), // to read flags
+	inspect.AllowCalls(flags.ProcessLabel, &flagsv1.Change{}),     // and to change them
+)
+```
+
+Allow only messages that change nothing: a query is neither logged nor an
+event, however often a page asks. `AllowActions` allows no query. `GetNode`
+says which are allowed (`Server.queries`).
+
+A query waits for its answer 1s, or as long as its `timeout` says, 10s at
+most. A process has one query at a time to answer. Another waits for it, so
+those asked of a process that is stuck do not fill its mailbox.
+
 ## Actions
 
 `Send`, `Call` and `Exit` are PermissionDenied unless the Inspector was
-made with `AllowActions()`, which allows all three. A body is a
+made with `AllowActions()`, which allows all three, of every process.
+`AllowCalls(label, messages...)` allows less: a `Call` with one of those
+messages, of a process with that label, and nothing else. `GetNode` says
+which are allowed (`Server.actions` and `Server.calls`). A body is a
 `google.protobuf.Any` of a type the node's binary links.
 
 - `Send` returns once the message is queued. A message of a type the
@@ -183,16 +209,26 @@ verified, such as an mTLS name or a token's subject. Without it, the
 caller is the gRPC peer's address. inspect authenticates no one: the
 server's credentials and interceptors do.
 
+The process is told the caller too, in the metadata of what a `Query`, a
+`Send` or a `Call` brings it, under `inspect.CallerKey`
+(`braid.inspect.caller`). In a handler,
+`proc.MetadataFrom(ctx)[inspect.CallerKey]` is who asked, for a process that
+keeps who changed what, or takes a change from some callers only. Any process
+of the cluster can set that metadata, so it is worth what the cluster is.
+
 ## What it costs a node
 
 A client gets a refusal, never service at production traffic's expense:
 
 - The hooks only add to the ring: constant time, never waiting for a
   watcher. The ring's memory does not grow with watchers.
-- At most 16 watches at once (`MaxWatches`), 8 inspect calls
+- At most 16 watches at once (`MaxWatches`), 8 inspect calls and queries
   (`MaxInspects`) and 4 lists (`MaxLists`); one more is ResourceExhausted.
-- An inspect call waits 1s by default and 10s at most; a call waits 30s at
-  most.
+- An inspect call or a query waits 1s by default and 10s at most; a call waits
+  30s at most.
+- A process has one query at a time in its mailbox, whoever asks. Those that
+  wait for it to answer take none of the 8, and are as many at most. 64
+  processes may have a query to answer, whether or not its client still waits.
 - A list reads each process once. While its client reads, it holds the
   processes' IDs, 8 bytes each, and one response, of at most 1000 processes
   and 256 KiB unless one process alone takes more. A node of 100,000
@@ -206,7 +242,7 @@ A client gets a refusal, never service at production traffic's expense:
 - A list of some PIDs reads those processes alone: 50 take 0.04 ms, however
   many the node runs.
 - A console's stream runs at most 64 requests at once; one more is
-  ResourceExhausted. Its watches and inspect calls count against the
+  ResourceExhausted. Its watches, inspect calls and queries count against the
   same caps as the port's. No frame is over 4 MiB, the most a gRPC
   server takes by default: a larger answer is ResourceExhausted in its
   place.

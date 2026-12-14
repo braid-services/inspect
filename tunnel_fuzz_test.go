@@ -145,7 +145,7 @@ func FuzzTunnel(f *testing.F) {
 }
 
 func tunnelScenario(t *testing.T, o ops) {
-	opts := []Option{MaxWatches(2 * maxRequests), WithLogger(slog.New(slog.DiscardHandler))}
+	opts := []Option{MaxWatches(2 * maxRequests), WithLogger(slog.New(slog.DiscardHandler)), AllowQueries("p", wrapperspb.Int64(0))}
 	if o.next()%2 == 0 {
 		opts = append(opts, AllowActions())
 	}
@@ -161,7 +161,7 @@ func tunnelScenario(t *testing.T, o ops) {
 	defer func() { _ = n.Stop(context.Background()) }() // a failed check too
 	var targets []*inspectv1.Target
 	for _, fn := range []func(*proc.Process[*wrapperspb.Int64Value]) error{echo, silent} {
-		p, err := n.Spawn(fn, proc.WithName(fmt.Sprintf("p%d", len(targets))))
+		p, err := n.Spawn(fn, proc.WithName(fmt.Sprintf("p%d", len(targets))), proc.WithLabel("p"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,8 +271,12 @@ func fuzzRequest(o *ops, id uint64, targets []*inspectv1.Target) *inspectv1.ToNo
 		f.Request = &inspectv1.ToNode_GetProcess{GetProcess: &inspectv1.GetProcessRequest{Target: target, Inspect: o.next()%2 == 0}}
 	case 3:
 		f.Request = &inspectv1.ToNode_Send{Send: &inspectv1.SendRequest{Target: target, Body: body}}
-	case 4:
-		f.Request = &inspectv1.ToNode_Call{Call: &inspectv1.CallRequest{Target: target, Body: body}}
+	case 4: // by its ID, so that the corpus reads as it did
+		if id%2 == 1 {
+			f.Request = &inspectv1.ToNode_Query{Query: &inspectv1.QueryRequest{Target: target, Body: body}}
+		} else {
+			f.Request = &inspectv1.ToNode_Call{Call: &inspectv1.CallRequest{Target: target, Body: body}}
+		}
 	case 5:
 		f.Request = &inspectv1.ToNode_Exit{Exit: &inspectv1.ExitRequest{Target: target, Reason: []string{"", "bye", "normal"}[o.next()%3]}}
 	case 6:
@@ -408,6 +412,8 @@ func answers(f *inspectv1.ToNode, g *inspectv1.FromNode) bool {
 		return f.GetListProcesses() != nil
 	case *inspectv1.FromNode_GetProcess:
 		return f.GetGetProcess() != nil
+	case *inspectv1.FromNode_Query:
+		return f.GetQuery() != nil
 	case *inspectv1.FromNode_Send:
 		return f.GetSend() != nil
 	case *inspectv1.FromNode_Call:

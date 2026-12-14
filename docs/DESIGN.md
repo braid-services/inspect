@@ -46,8 +46,8 @@ requests, each with an ID, and the node answers each with frames of that
 ID (I15). The requests and answers are the Inspector's own messages,
 which carry everything in their fields and nothing in gRPC metadata, so
 they travel in the frames unchanged, and the node runs each with the
-methods its port runs, within the same limits and `AllowActions`. Each
-node connects for itself alone: a console reaches many nodes over many
+methods its port runs, with the same limits and permissions. Each node
+connects for itself alone: a console reaches many nodes over many
 streams, never through one.
 
 - **One last frame for each request** (I16). A request ends with its
@@ -138,7 +138,21 @@ watch.
 
 `Send`, `Call` and `Exit` are off unless `AllowActions()` turns all three
 on (I08). A console reads a cluster whose owners allowed it nothing more.
-Rules by target or message type may come after v0.1.0.
+
+`AllowCalls(label, messages...)` allows less: a `Call`, with one of those
+messages, of a process with that label. A module whose processes take
+commands from a console has a label for them and a message for each command, as
+flags has `flags.set` and `Change`, and its user allows those and no more. It
+is a list, and not a function that judges each call, because a client is told
+it (`Server.calls`), and shows no button that the node would refuse. The label
+is what stays the same: a name differs from set to set, and a PID from
+start to start. A `Send` is not among what it allows, as its sender would not
+learn how it went, and neither is an `Exit`.
+
+The check comes before the message is decoded, and goes by its type and the
+process's label alone. What is in a message, such as which flag it sets, is for
+the process to judge. So is who may send it, by the caller that its metadata
+names (I22).
 
 Every action runs through `act`, which logs it on the node, with its
 caller, target, message type, reason and error, and adds it to the ring
@@ -160,6 +174,55 @@ error is checked first, because proc's `RemoteError` matches any
 sentinel whose text is its message: a handler whose error reads
 "proc: no such process" did not find its own process gone (I13).
 
+## Queries
+
+A process's `WithInspect` map is text, and there is one of it. A module whose
+processes have more to say answers a message: flags's `Describe` returns each
+flag with its type, its bounds and who set it. `Query` carries such a message.
+It is not a `Call`, for two reasons (I21):
+
+- **It is no action.** A page that shows a set asks again every few seconds.
+  As calls, those would fill the log, and push out of the ring the events
+  that a client looks for in it.
+- **It is allowed by itself.** inspect cannot tell a message that only asks
+  from one that changes something, and an answer may have what is not for a
+  console, such as the users that a flag's rule names. So the application says
+  which messages are queries, with `AllowQueries`. `AllowActions` does not
+  allow any query: one with a message that does change something would be
+  an action that nothing logs.
+
+A query is a call to its process, and goes into its mailbox. proc takes back
+an inspect call whose client gives up, but no message that is queued. A client
+that asks a stuck process again and again would then fill a mailbox, which has
+room for so many messages, with queries, at the expense of production traffic.
+So a process has one query at a time to answer (`asked`), and it counts until
+the process answers it or exits, though its client has gone. The others wait in
+line, for as long as their own clients do, and are not among `MaxInspects` until
+their turn comes: else the clients of one stuck process would keep the others
+from every process of the node. They are as many at most, though, since each
+holds its message, and one of the 64 requests of a console's stream.
+
+That count is the node's, not a process's. So the clients of one stuck process
+may take every place in it, and a query of another process is then refused if
+that one has a query to answer at that moment, where it would have waited. One
+that has none is asked as before. A count for each process would be 64 times
+as many messages held.
+
+A query that no client waits for holds its message too, and the goroutine that
+waits for the answer. There is one for each process, but a node may have very
+many, so 64 of them may have a query to answer at once (`maxQuestions`).
+Counting those among `MaxInspects` would have eight processes that answer
+nothing end all queries, and all inspect calls too.
+
+The query's call waits for as long as its process takes, or its node runs, but
+tells the process the client's deadline (`patient`). A handler that asks
+another process, or a database, with the query's ctx then gives up with the
+client, and goes on to its mail.
+
+A query that its process cannot take, its mailbox being full, is a dead letter
+to proc, which counts it among the node's. It is no event here, for the
+reason that no query is: `onDeadLetter` knows it by its message.
+
 ## Bounds
 
 A node bounds what its Inspector costs it, whatever clients ask (I12):
@@ -168,8 +231,9 @@ A node bounds what its Inspector costs it, whatever clients ask (I12):
   lists run at once. Each inspect call takes a turn on its process's
   goroutine, between that process's messages. One more is
   ResourceExhausted: a client that asks too much is refused rather than
-  served at production traffic's expense.
-- An inspect call waits 10s at most, and a call 30s at most.
+  served at production traffic's expense. Queries count among the inspect
+  calls, and a process has one at a time.
+- An inspect call or a query waits 10s at most, and a call 30s at most.
 - An exit reason over 1 KiB is refused, and the caller's name and an
   error's text are cut to 1 KiB, since the ring keeps each.
 
@@ -246,12 +310,12 @@ next releases:
 
 Each comes with the need, or the module, that brings it:
 
-- Rules for actions by target and message type, past `AllowActions`'s
-  all or nothing.
 - Each process's inspect map in `ListProcesses`, where a client now asks
   `GetProcess` for each; link totals by member metadata, if a node's
   links grow too many to send.
-- `Query` and log levels, once a module answers queries; names, once a
-  module implements `proc.Names`.
+- Log levels, for a client to read and set; names, once a module implements
+  `proc.Names`.
+- `AllowCalls` and `AllowQueries` of some names with a label, for a node whose
+  console may change one set of flags and not another.
 - In leader, for a console's view of an election: its map with the vote,
   the voters and the quorum.

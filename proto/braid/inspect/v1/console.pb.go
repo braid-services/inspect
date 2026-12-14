@@ -32,8 +32,9 @@ type ToNode struct {
 	// one still running has, unless the node has stopped, when it drops
 	// each request it reads.
 	Id uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Who the console acts for: the caller an action is logged with. Empty
-	// is the console's target, as the node dialed it.
+	// Who the console acts for: the caller an action is logged with, and whose
+	// name a process is told. Empty is the console's target, as the node dialed
+	// it.
 	Caller string `protobuf:"bytes,2,opt,name=caller,proto3" json:"caller,omitempty"`
 	// Types that are valid to be assigned to Request:
 	//
@@ -45,6 +46,7 @@ type ToNode struct {
 	//	*ToNode_Exit
 	//	*ToNode_Watch
 	//	*ToNode_Cancel
+	//	*ToNode_Query
 	Request       isToNode_Request `protobuf_oneof:"request"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -173,6 +175,15 @@ func (x *ToNode) GetCancel() *Cancel {
 	return nil
 }
 
+func (x *ToNode) GetQuery() *QueryRequest {
+	if x != nil {
+		if x, ok := x.Request.(*ToNode_Query); ok {
+			return x.Query
+		}
+	}
+	return nil
+}
+
 type isToNode_Request interface {
 	isToNode_Request()
 }
@@ -212,6 +223,10 @@ type ToNode_Cancel struct {
 	Cancel *Cancel `protobuf:"bytes,10,opt,name=cancel,proto3,oneof"`
 }
 
+type ToNode_Query struct {
+	Query *QueryRequest `protobuf:"bytes,11,opt,name=query,proto3,oneof"`
+}
+
 func (*ToNode_GetNode) isToNode_Request() {}
 
 func (*ToNode_ListProcesses) isToNode_Request() {}
@@ -227,6 +242,8 @@ func (*ToNode_Exit) isToNode_Request() {}
 func (*ToNode_Watch) isToNode_Request() {}
 
 func (*ToNode_Cancel) isToNode_Request() {}
+
+func (*ToNode_Query) isToNode_Request() {}
 
 type Cancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -284,6 +301,7 @@ type FromNode struct {
 	//	*FromNode_Exit
 	//	*FromNode_Watch
 	//	*FromNode_End
+	//	*FromNode_Query
 	Answer        isFromNode_Answer `protobuf_oneof:"answer"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -414,6 +432,15 @@ func (x *FromNode) GetEnd() *End {
 	return nil
 }
 
+func (x *FromNode) GetQuery() *QueryResponse {
+	if x != nil {
+		if x, ok := x.Answer.(*FromNode_Query); ok {
+			return x.Query
+		}
+	}
+	return nil
+}
+
 type isFromNode_Answer interface {
 	isFromNode_Answer()
 }
@@ -454,6 +481,10 @@ type FromNode_End struct {
 	End *End `protobuf:"bytes,10,opt,name=end,proto3,oneof"`
 }
 
+type FromNode_Query struct {
+	Query *QueryResponse `protobuf:"bytes,11,opt,name=query,proto3,oneof"`
+}
+
 func (*FromNode_Hello) isFromNode_Answer() {}
 
 func (*FromNode_GetNode) isFromNode_Answer() {}
@@ -471,6 +502,8 @@ func (*FromNode_Exit) isFromNode_Answer() {}
 func (*FromNode_Watch) isFromNode_Answer() {}
 
 func (*FromNode_End) isFromNode_Answer() {}
+
+func (*FromNode_Query) isFromNode_Answer() {}
 
 // Hello names the node, the cluster it says it is of, and what it serves.
 type Hello struct {
@@ -594,7 +627,7 @@ var File_braid_inspect_v1_console_proto protoreflect.FileDescriptor
 
 const file_braid_inspect_v1_console_proto_rawDesc = "" +
 	"\n" +
-	"\x1ebraid/inspect/v1/console.proto\x12\x10braid.inspect.v1\x1a\x1ebraid/inspect/v1/inspect.proto\"\x9e\x04\n" +
+	"\x1ebraid/inspect/v1/console.proto\x12\x10braid.inspect.v1\x1a\x1ebraid/inspect/v1/inspect.proto\"\xd6\x04\n" +
 	"\x06ToNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x16\n" +
 	"\x06caller\x18\x02 \x01(\tR\x06caller\x12=\n" +
@@ -607,9 +640,10 @@ const file_braid_inspect_v1_console_proto_rawDesc = "" +
 	"\x04exit\x18\b \x01(\v2\x1d.braid.inspect.v1.ExitRequestH\x00R\x04exit\x126\n" +
 	"\x05watch\x18\t \x01(\v2\x1e.braid.inspect.v1.WatchRequestH\x00R\x05watch\x122\n" +
 	"\x06cancel\x18\n" +
-	" \x01(\v2\x18.braid.inspect.v1.CancelH\x00R\x06cancelB\t\n" +
+	" \x01(\v2\x18.braid.inspect.v1.CancelH\x00R\x06cancel\x126\n" +
+	"\x05query\x18\v \x01(\v2\x1e.braid.inspect.v1.QueryRequestH\x00R\x05queryB\t\n" +
 	"\arequest\"\b\n" +
-	"\x06Cancel\"\xb6\x04\n" +
+	"\x06Cancel\"\xef\x04\n" +
 	"\bFromNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12/\n" +
 	"\x05hello\x18\x02 \x01(\v2\x17.braid.inspect.v1.HelloH\x00R\x05hello\x12>\n" +
@@ -622,7 +656,8 @@ const file_braid_inspect_v1_console_proto_rawDesc = "" +
 	"\x04exit\x18\b \x01(\v2\x1e.braid.inspect.v1.ExitResponseH\x00R\x04exit\x127\n" +
 	"\x05watch\x18\t \x01(\v2\x1f.braid.inspect.v1.WatchResponseH\x00R\x05watch\x12)\n" +
 	"\x03end\x18\n" +
-	" \x01(\v2\x15.braid.inspect.v1.EndH\x00R\x03endB\b\n" +
+	" \x01(\v2\x15.braid.inspect.v1.EndH\x00R\x03end\x127\n" +
+	"\x05query\x18\v \x01(\v2\x1f.braid.inspect.v1.QueryResponseH\x00R\x05queryB\b\n" +
 	"\x06answer\"\x81\x01\n" +
 	"\x05Hello\x12,\n" +
 	"\x04node\x18\x01 \x01(\v2\x18.braid.inspect.v1.NodeIDR\x04node\x12\x18\n" +
@@ -660,15 +695,17 @@ var file_braid_inspect_v1_console_proto_goTypes = []any{
 	(*CallRequest)(nil),           // 9: braid.inspect.v1.CallRequest
 	(*ExitRequest)(nil),           // 10: braid.inspect.v1.ExitRequest
 	(*WatchRequest)(nil),          // 11: braid.inspect.v1.WatchRequest
-	(*GetNodeResponse)(nil),       // 12: braid.inspect.v1.GetNodeResponse
-	(*ListProcessesResponse)(nil), // 13: braid.inspect.v1.ListProcessesResponse
-	(*GetProcessResponse)(nil),    // 14: braid.inspect.v1.GetProcessResponse
-	(*SendResponse)(nil),          // 15: braid.inspect.v1.SendResponse
-	(*CallResponse)(nil),          // 16: braid.inspect.v1.CallResponse
-	(*ExitResponse)(nil),          // 17: braid.inspect.v1.ExitResponse
-	(*WatchResponse)(nil),         // 18: braid.inspect.v1.WatchResponse
-	(*NodeID)(nil),                // 19: braid.inspect.v1.NodeID
-	(*Server)(nil),                // 20: braid.inspect.v1.Server
+	(*QueryRequest)(nil),          // 12: braid.inspect.v1.QueryRequest
+	(*GetNodeResponse)(nil),       // 13: braid.inspect.v1.GetNodeResponse
+	(*ListProcessesResponse)(nil), // 14: braid.inspect.v1.ListProcessesResponse
+	(*GetProcessResponse)(nil),    // 15: braid.inspect.v1.GetProcessResponse
+	(*SendResponse)(nil),          // 16: braid.inspect.v1.SendResponse
+	(*CallResponse)(nil),          // 17: braid.inspect.v1.CallResponse
+	(*ExitResponse)(nil),          // 18: braid.inspect.v1.ExitResponse
+	(*WatchResponse)(nil),         // 19: braid.inspect.v1.WatchResponse
+	(*QueryResponse)(nil),         // 20: braid.inspect.v1.QueryResponse
+	(*NodeID)(nil),                // 21: braid.inspect.v1.NodeID
+	(*Server)(nil),                // 22: braid.inspect.v1.Server
 }
 var file_braid_inspect_v1_console_proto_depIdxs = []int32{
 	5,  // 0: braid.inspect.v1.ToNode.get_node:type_name -> braid.inspect.v1.GetNodeRequest
@@ -679,24 +716,26 @@ var file_braid_inspect_v1_console_proto_depIdxs = []int32{
 	10, // 5: braid.inspect.v1.ToNode.exit:type_name -> braid.inspect.v1.ExitRequest
 	11, // 6: braid.inspect.v1.ToNode.watch:type_name -> braid.inspect.v1.WatchRequest
 	1,  // 7: braid.inspect.v1.ToNode.cancel:type_name -> braid.inspect.v1.Cancel
-	3,  // 8: braid.inspect.v1.FromNode.hello:type_name -> braid.inspect.v1.Hello
-	12, // 9: braid.inspect.v1.FromNode.get_node:type_name -> braid.inspect.v1.GetNodeResponse
-	13, // 10: braid.inspect.v1.FromNode.list_processes:type_name -> braid.inspect.v1.ListProcessesResponse
-	14, // 11: braid.inspect.v1.FromNode.get_process:type_name -> braid.inspect.v1.GetProcessResponse
-	15, // 12: braid.inspect.v1.FromNode.send:type_name -> braid.inspect.v1.SendResponse
-	16, // 13: braid.inspect.v1.FromNode.call:type_name -> braid.inspect.v1.CallResponse
-	17, // 14: braid.inspect.v1.FromNode.exit:type_name -> braid.inspect.v1.ExitResponse
-	18, // 15: braid.inspect.v1.FromNode.watch:type_name -> braid.inspect.v1.WatchResponse
-	4,  // 16: braid.inspect.v1.FromNode.end:type_name -> braid.inspect.v1.End
-	19, // 17: braid.inspect.v1.Hello.node:type_name -> braid.inspect.v1.NodeID
-	20, // 18: braid.inspect.v1.Hello.server:type_name -> braid.inspect.v1.Server
-	2,  // 19: braid.inspect.v1.Console.Connect:input_type -> braid.inspect.v1.FromNode
-	0,  // 20: braid.inspect.v1.Console.Connect:output_type -> braid.inspect.v1.ToNode
-	20, // [20:21] is the sub-list for method output_type
-	19, // [19:20] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	12, // 8: braid.inspect.v1.ToNode.query:type_name -> braid.inspect.v1.QueryRequest
+	3,  // 9: braid.inspect.v1.FromNode.hello:type_name -> braid.inspect.v1.Hello
+	13, // 10: braid.inspect.v1.FromNode.get_node:type_name -> braid.inspect.v1.GetNodeResponse
+	14, // 11: braid.inspect.v1.FromNode.list_processes:type_name -> braid.inspect.v1.ListProcessesResponse
+	15, // 12: braid.inspect.v1.FromNode.get_process:type_name -> braid.inspect.v1.GetProcessResponse
+	16, // 13: braid.inspect.v1.FromNode.send:type_name -> braid.inspect.v1.SendResponse
+	17, // 14: braid.inspect.v1.FromNode.call:type_name -> braid.inspect.v1.CallResponse
+	18, // 15: braid.inspect.v1.FromNode.exit:type_name -> braid.inspect.v1.ExitResponse
+	19, // 16: braid.inspect.v1.FromNode.watch:type_name -> braid.inspect.v1.WatchResponse
+	4,  // 17: braid.inspect.v1.FromNode.end:type_name -> braid.inspect.v1.End
+	20, // 18: braid.inspect.v1.FromNode.query:type_name -> braid.inspect.v1.QueryResponse
+	21, // 19: braid.inspect.v1.Hello.node:type_name -> braid.inspect.v1.NodeID
+	22, // 20: braid.inspect.v1.Hello.server:type_name -> braid.inspect.v1.Server
+	2,  // 21: braid.inspect.v1.Console.Connect:input_type -> braid.inspect.v1.FromNode
+	0,  // 22: braid.inspect.v1.Console.Connect:output_type -> braid.inspect.v1.ToNode
+	22, // [22:23] is the sub-list for method output_type
+	21, // [21:22] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_braid_inspect_v1_console_proto_init() }
@@ -714,6 +753,7 @@ func file_braid_inspect_v1_console_proto_init() {
 		(*ToNode_Exit)(nil),
 		(*ToNode_Watch)(nil),
 		(*ToNode_Cancel)(nil),
+		(*ToNode_Query)(nil),
 	}
 	file_braid_inspect_v1_console_proto_msgTypes[2].OneofWrappers = []any{
 		(*FromNode_Hello)(nil),
@@ -725,6 +765,7 @@ func file_braid_inspect_v1_console_proto_init() {
 		(*FromNode_Exit)(nil),
 		(*FromNode_Watch)(nil),
 		(*FromNode_End)(nil),
+		(*FromNode_Query)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

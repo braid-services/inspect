@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/protobuf/proto"
 
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
 	"braid.services/proc"
@@ -40,18 +41,39 @@ const (
 	maxSorted = 1000
 	// maxPIDs is how many PIDs a list may be of, when it names them.
 	maxPIDs = 1000
+	// maxQuestions is how many processes may have a query to answer at once,
+	// those among them whose clients wait no more.
+	maxQuestions = 64
 )
 
 // Option configures an Inspector.
 type Option func(*Inspector)
 
-// AllowActions lets clients Send to, Call and Exit the node's processes,
+// AllowActions lets clients Send to, Call and Exit every process of the node,
 // which are PermissionDenied without it. Each action is logged, and is an
-// event.
+// event. AllowCalls allows less.
 func AllowActions() Option { return func(in *Inspector) { in.actions = true } }
 
-// WithCaller names who asked for an action on the Inspector's port, from
-// the ctx of its request: what the application's interceptors verified,
+// AllowCalls lets clients Call the processes that have a label
+// (proc.WithLabel) with messages of the types given, and do nothing more to
+// them. A call is an action: it is logged, and is an event. It may be given
+// several times, for other labels or more messages:
+//
+//	inspect.AllowCalls(flags.ProcessLabel, &flagsv1.Change{})
+func AllowCalls(label string, messages ...proto.Message) Option {
+	return func(in *Inspector) { in.calls.add(label, messages) }
+}
+
+// AllowQueries lets clients Query the processes that have a label with
+// messages of the types given, which AllowActions does not. It is for messages
+// that only ask: a query is not logged, nor is it an event. It may be given
+// several times, as AllowCalls may.
+func AllowQueries(label string, messages ...proto.Message) Option {
+	return func(in *Inspector) { in.queries.add(label, messages) }
+}
+
+// WithCaller names who asked for a query or an action on the Inspector's port,
+// from the ctx of its request: what the application's interceptors verified,
 // such as an mTLS name or a token's subject. Without it, the caller is the
 // gRPC peer's address. On a console's stream (ConnectTo), the caller is
 // the one the console names, or the console's target if it names none.
@@ -92,9 +114,10 @@ func MaxWatches(n int) Option {
 	}
 }
 
-// MaxInspects sets how many processes may be asked what they say of
-// themselves at once, each taking a turn on its process's goroutine; one
-// more is ResourceExhausted. Default: 8.
+// MaxInspects sets how many processes may be asked at once what they say of
+// themselves, or a Query, each taking a turn on its process's goroutine; one
+// more is ResourceExhausted. As many queries may wait for their process to
+// answer another. Default: 8.
 func MaxInspects(n int) Option {
 	return func(in *Inspector) {
 		if n > 0 {
@@ -123,11 +146,14 @@ type Inspector struct {
 	node     atomic.Pointer[proc.Node]
 	events   *ring
 	actions  bool
+	calls    grants // what Call is allowed without actions
+	queries  grants
 	caller   func(context.Context) string
 	log      *slog.Logger
 	keep     int
 	watches  chan struct{} // a slot per watch running
-	inspects chan struct{} // a slot per inspect call running
+	inspects chan struct{} // a slot per inspect call or query running
+	asked    questions     // the queries that processes have yet to answer
 	lists    chan struct{} // a slot per list being sent
 	looks    chan struct{} // the one slot of a look at every mailbox
 	// What New sets the semaphores to; their capacities.
@@ -138,6 +164,9 @@ type Inspector struct {
 // Register it, or connect it to a console, for the node.
 func New(opts ...Option) *Inspector {
 	in := &Inspector{
+		calls:       grants{},
+		queries:     grants{},
+		asked:       questions{of: map[proc.PID][]*question{}},
 		caller:      peerAddr,
 		log:         slog.Default(),
 		keep:        defaultEventsKept,
@@ -160,7 +189,7 @@ func New(opts ...Option) *Inspector {
 // letters into events. They only add to a bounded ring: they never block.
 // List them in the node's Config.Hooks, beside any others.
 func (in *Inspector) Hooks() proc.Hooks {
-	h := hooks{events: in.events}
+	h := hooks{events: in.events, asked: &in.asked}
 	return proc.Hooks{
 		OnSpawn: h.onSpawn, OnExit: h.onExit, OnDeadLetter: h.onDeadLetter,
 		OnLinkUp: h.onLinkUp, OnLinkDown: h.onLinkDown,
@@ -199,6 +228,8 @@ func (in *Inspector) server() *inspectv1.Server {
 		MaxWatches:  uint32(in.maxWatches),
 		MaxInspects: uint32(in.maxInspects),
 		MaxLists:    uint32(in.maxLists),
+		Calls:       allowedTo(in.calls),
+		Queries:     allowedTo(in.queries),
 	}
 }
 

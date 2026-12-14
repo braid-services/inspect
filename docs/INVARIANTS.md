@@ -30,7 +30,7 @@ time, each with a 2-minute timeout.
 - [I05](#i05-a-snapshots-position-is-read-before-it): A snapshot's position is read before it
 - [I06](#i06-a-hook-never-waits-for-a-watcher): A hook never waits for a watcher
 - [I07](#i07-a-watch-ends-once-its-node-has-stopped-after-its-last-event): A watch ends once its node has stopped, after its last event
-- [I08](#i08-no-action-without-allowactions): No action without AllowActions
+- [I08](#i08-no-action-that-the-node-does-not-allow): No action that the node does not allow
 - [I09](#i09-each-action-is-logged-on-its-node-and-is-an-event): Each action is logged on its node, and is an event
 - [I10](#i10-a-process-of-another-node-is-refused-not-forwarded): A process of another node is refused, not forwarded
 - [I11](#i11-an-exit-gives-none-of-procs-reasons): An Exit gives none of proc's reasons
@@ -43,6 +43,8 @@ time, each with a 2-minute timeout.
 - [I18](#i18-a-node-that-stops-ends-its-requests-then-its-side-of-the-stream): A node that stops ends its requests, then its side of the stream
 - [I19](#i19-a-node-connects-again-after-a-randomized-wait-until-told-to-stop): A node connects again after a randomized wait, until told to stop
 - [I20](#i20-a-list-is-whole-or-ends-with-an-error): A list is whole, or ends with an error
+- [I21](#i21-a-query-is-allowed-by-its-message-and-a-process-has-one-at-a-time): A query is allowed by its message, and a process has one at a time
+- [I22](#i22-a-process-is-told-who-asked): A process is told who asked
 
 ## I01 A watch sends each event once, in order
 
@@ -144,16 +146,23 @@ all the node's, the exits of the processes it stopped included.
   stopping: TestWatchEndsWhenNodeStops, in synctest's deadlock panic;
   FuzzWatch (EndsWithNode).
 
-## I08 No action without AllowActions
+## I08 No action that the node does not allow
 
 `Send`, `Call` and `Exit` are PermissionDenied, and do nothing, on an
-Inspector made without `AllowActions`.
+Inspector made without `AllowActions`, but for a `Call` that `AllowCalls`
+allows: with one of its messages, of a process with its label. Nothing else
+is allowed by it. `GetNode` and the Hello say which calls and queries are.
 
-- **Enforced by:** `Inspector.target`, which every action calls first
+- **Enforced by:** `Inspector.target`, which `Send` and `Exit` call first;
+  `Call`, which looks the process's label and the message's type up in
+  `grants` before it decodes the message; `allowedTo`
 - **Guards:** TestActionsAllowedPerNode, TestActionsNotAllowed,
-  TestConsoleActionsAllowedPerNode
+  TestAllowCalls, TestAllowedSaid, TestConsoleActionsAllowedPerNode
 - **Broken on purpose:** `actionsByDefault`: TestActionsAllowedPerNode,
-  TestActionsNotAllowed, TestConsoleActionsAllowedPerNode.
+  TestActionsNotAllowed, TestAllowCalls, TestConsoleActionsAllowedPerNode.
+  `callsOfAnyLabel` and `callsOfAnyMessage`: TestAllowCalls, TestQuery.
+  `callsAllowActions`, a `Send` and an `Exit` allowed as well:
+  TestAllowCalls. `queriesSaidAsCalls`: TestAllowedSaid.
 
 ## I09 Each action is logged on its node, and is an event
 
@@ -163,10 +172,10 @@ and is an `Action` event with the same.
 
 - **Enforced by:** `Inspector.act`, which runs every action
 - **Guards:** TestActionsAllowedPerNode, TestActionsAudited,
-  TestConsoleActionsAllowedPerNode
+  TestAllowCalls, TestConsoleActionsAllowedPerNode
 - **Broken on purpose:** `actionUnrecorded`, no event: and
   `actionUnlogged`, no log line: each failed TestActionsAllowedPerNode,
-  TestActionsAudited, TestConsoleActionsAllowedPerNode.
+  TestActionsAudited, TestAllowCalls, TestConsoleActionsAllowedPerNode.
 
 ## I10 A process of another node is refused, not forwarded
 
@@ -196,19 +205,24 @@ other process for the list, only their IDs, or for a sorted list as
 many as its limit, which is 1000 at most. A list that names its PIDs
 names 1000 at most, and the node reads no other process for it. It
 looks at all its mailboxes for one `GetNode` at a time. At most
-`MaxWatches` watches, `MaxInspects` inspect calls and `MaxLists` lists
-run at once, one more being ResourceExhausted; an inspect call waits
-10s at most, a call 30s at most; an Exit's reason over 1 KiB is
-refused, and the caller's name and an error's text are cut to it.
+`MaxWatches` watches, `MaxInspects` inspect calls and queries, and
+`MaxLists` lists run at once, one more being ResourceExhausted. So are one
+more than `MaxInspects` queries that wait for their process to answer
+another, which the first count leaves out, and a query of one more than 64
+processes with one to answer, whoever waits. An inspect call or a query waits
+10s at most, a call 30s at most; an Exit's reason over
+1 KiB is refused, and the caller's name and an error's text are cut to it.
 
 - **Enforced by:** `chunks`' bounds on a response, `list`'s on the limit
   of a sorted list, and the range of each over `Node.All`; the
-  semaphores `looks`, `watches`, `inspects` and `lists`, the timeouts of
-  `GetProcess` and `Call`, `Exit`'s check and `clip`
+  semaphores `looks`, `watches`, `inspects` and `lists`, `questions.join`,
+  `inspectWait`, the
+  timeout of `Call`, `Exit`'s check and `clip`
 - **Guards:** TestCall, TestClip, TestExitReasons, TestGetProcess,
   TestInspectsCapped, TestListOfPIDsReadsNoOther,
   TestListProcessesChunkBytes, TestListProcessesChunks, TestListsOfPIDs,
-  TestListsWhileTheNodeRuns, TestOneLookAtMailboxes, TestSortedLists,
+  TestListsWhileTheNodeRuns, TestOneLookAtMailboxes, TestQueriesCapped,
+  TestQueriesOfAStuckProcess, TestQueriesUnansweredCapped, TestSortedLists,
   TestSortedListsBounded, TestWatchesCapped
 - **Broken on purpose:** `unboundedList`: TestListProcessesChunks.
   `sortedUnbounded`, a sorted list of any limit: TestSortedListsBounded.
@@ -217,14 +231,19 @@ refused, and the caller's name and an error's text are cut to it.
   TestListOfPIDsReadsNoOther. `unboundedBytes`:
   TestListProcessesChunkBytes. `listHeld`, every process read as the list
   begins: and `uncappedLists`: TestListsWhileTheNodeRuns.
-  `uncappedInspects`: TestInspectsCapped. `uncappedWatches`:
-  TestWatchesCapped. `callUnbounded`: TestCall, its call still waiting
-  after a minute. `longReasons`: TestExitReasons. The inspect wait
-  uncapped: TestGetProcess. `clip` not cutting: TestClip.
+  `uncappedInspects`: TestInspectsCapped, TestQueriesCapped.
+  `waitersCapped`, a query that waits for its turn counted among those that
+  run: and `waitersUncapped`, however many wait: and `waitersKept`, one
+  counted once it waits no more: each failed TestQueriesCapped.
+  `questionsUncapped`: TestQueriesUnansweredCapped.
+  `inspectsWaitLong`: TestGetProcess, TestQueriesOfAStuckProcess.
+  `uncappedWatches`: TestWatchesCapped. `callUnbounded`: TestCall, its call
+  still waiting after a minute. `longReasons`: TestExitReasons. `clip` not
+  cutting: TestClip.
 
 ## I13 An action's error says what happened
 
-An action that fails reads as what proc said: NotFound for a process
+An action, or a query, that fails reads as what proc said: NotFound for a process
 that is gone, InvalidArgument for a type it does not take, ResourceExhausted
 for a full mailbox, the context's code for a deadline or a cancel,
 Internal for an answer that does not encode, and Unknown, with the
@@ -232,9 +251,10 @@ handler's own text, for an answer that is an error, whatever that text.
 
 - **Enforced by:** `actionStatus`, which looks at a handler's error first,
   since proc's `RemoteError` matches any sentinel by its text
-- **Guards:** TestActionStatus, TestCall
+- **Guards:** TestActionStatus, TestCall, TestQuery
 - **Broken on purpose:** `sentinelFirst`, a handler's error read as the
-  sentinel its text names: TestActionStatus, TestCall.
+  sentinel its text names: TestActionStatus, TestCall,
+  TestConsoleRequestsEnd, TestQuery.
 
 ## I14 Text on the wire is valid UTF-8
 
@@ -256,8 +276,8 @@ fails to encode.
 A node connected to a console by `ConnectTo` opens the stream itself,
 sends first its `Hello`, naming itself, its cluster and what it serves,
 and serves on the stream its own Inspector alone: the requests of its
-port, within the same limits and `AllowActions`, each action logged under
-the caller the console names, or the console's target if it names none.
+port, with the same limits and permissions, each action logged under the
+caller the console names, or the console's target if it names none.
 
 - **Enforced by:** `serve`, which sends the Hello before it reads;
   `take` and `handler`, which run each request with the Inspector's own
@@ -427,12 +447,64 @@ once.
   `pidsIgnored`, `pidsTwice` and `pidsAsGiven`, in the order they came in:
   TestListsOfPIDs.
 
+## I21 A query is allowed by its message, and a process has one at a time
+
+A `Query` is PermissionDenied, and does nothing, unless `AllowQueries` allows
+its message to the process's label: `AllowActions` and `AllowCalls` allow none.
+It is neither logged nor an event, though its process cannot take it. A
+process is sent a query once it has answered the one before, whether or not
+the client of that one still waits: so one that is stuck, or that answers
+none, holds one, however many are asked of it. It is sent them in the order
+they came, and none whose client has given up already. Its handler's ctx ends
+as its client gives up. A query that is refused, or that ends in a panic of
+the application's, leaves its process free for the next, and none waits once
+its node has stopped.
+
+- **Enforced by:** `Query`, which looks in `queries` alone; `questions`, where
+  a query is the first of its process's line until its call has returned;
+  `patient`, the ctx of that call, which the node's stop ends, and the
+  client's giving up does not; `onDeadLetter`, which passes over the message
+  of one
+- **Builds on:** proc's I36 (a call fails once its process has exited, or its
+  node stopped)
+- **Guards:** TestQueriesInLine, TestQueriesOfAStuckProcess, TestQuery,
+  TestQueryCancelledIsNotAsked, TestQueryDeadlineTold, TestQueryNeverAnswered,
+  TestQueryOnceNodeStopped, TestQueryPanics, TestRefusedQueryIsNoEvent
+- **Broken on purpose:** `actionsAllowQueries` and `queryIsAnAction`:
+  TestQuery. `callsAllowQueries`: TestAllowCalls. `queriesPileUp`, each query
+  sent as it is asked: and `queryForgotten`, one whose client gave up counted
+  no more: each failed TestQueriesCapped, TestQueriesOfAStuckProcess,
+  TestQueriesUnansweredCapped, TestQueryNeverAnswered. `lastInLineFirst`:
+  TestQueriesInLine, TestQueriesOfAStuckProcess. `cancelledAsked`:
+  TestQueryCancelledIsNotAsked. `queryDeadlineUntold`: TestQueryDeadlineTold.
+  `queryOutlivesNode`: TestQueryOnceNodeStopped. `refusedQueryKept`:
+  TestQueriesCapped. `callerPanicKept` and `hookPanicHidden`: TestQueryPanics.
+  `queryDeadLetters`, and `deadLettersHidden`, no message an event that a
+  process with a query cannot take: TestRefusedQueryIsNoEvent.
+
+## I22 A process is told who asked
+
+What a `Query`, a `Send` or a `Call` brings a process carries, in its
+metadata under `CallerKey`, the caller that an action is logged with, cut to
+1 KiB.
+
+- **Enforced by:** `Inspector.told`
+- **Builds on:** proc's I42 (a message's context has its metadata)
+- **Guards:** TestCallerTold
+- **Broken on purpose:** `callerUntold`: TestCallerTold.
+
 ## What this map leaves open
 
 - A watch that, once `Node.Stopped` has closed, returns before sending
   what the ring holds differs from `Watch` only when the last events and
   the close come while it waits, before it runs: no test makes that
   happen at will, and the stress run may.
+- The clients of one stuck process may take all the places of the queries that
+  wait. A query of another process is then refused, not made to wait, while
+  that one answers another.
+- A `Call` whose client gives up is in its process's mailbox still, and
+  nothing bounds how many: it takes `AllowActions` or `AllowCalls`, and each is
+  logged.
 - A client that reads nothing of its list holds one of the `MaxLists` for
   as long as its connection lasts.
 - The drain's barrier on `take`'s lock, before it waits for the requests
