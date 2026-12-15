@@ -54,9 +54,8 @@ func allowedTo(gs grants) []*inspectv1.Allowed {
 
 // question is a query that a process has yet to answer.
 type question struct {
-	body     proto.Message
-	turn     chan struct{} // closed once its process has answered those before
-	answered chan struct{} // closed once it has answered this one, or never will
+	body proto.Message
+	turn chan struct{} // closed once its process has answered those before
 }
 
 // questions are the node's. A process is sent one at a time, the first of its
@@ -164,8 +163,8 @@ func (in *Inspector) Query(ctx context.Context, req *inspectv1.QueryRequest) (*i
 	ctx, _ = in.told(ctx)
 	ctx, cancel := context.WithTimeout(ctx, inspectWait(req.GetTimeout()))
 	defer cancel()
-	q := &question{body: b, turn: make(chan struct{}), answered: make(chan struct{})}
-	if err := in.asked.put(ctx, p.PID, q, in.maxInspects); err != nil {
+	q := &question{body: b, turn: make(chan struct{})}
+	if err := in.asked.put(ctx, p.PID, q, cap(in.inspects)); err != nil {
 		return nil, err
 	}
 	done, err := in.inspecting()
@@ -173,36 +172,45 @@ func (in *Inspector) Query(ctx context.Context, req *inspectv1.QueryRequest) (*i
 		in.asked.end(p.PID, q)
 		return nil, err
 	}
-	release := sync.OnceFunc(done)
-	defer release()
-	var answer proto.Message
-	var failed error
-	var panicked error // in a hook of the application's: raised where a Call's is
-	// Until p answers or exits, or the node stops, whoever waits.
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				panicked = fmt.Errorf("%v\n\n%s", r, debug.Stack())
-			}
-			release() // before the next query takes its turn
-			in.asked.end(p.PID, q)
-			close(q.answered)
-		}()
-		answer, failed = proc.AddrOf[proto.Message](p.PID).Call[proto.Message](patient{ctx, n}, n, b)
-	}()
-	select {
-	case <-q.answered:
-	case <-ctx.Done():
-		return nil, actionStatus(fmt.Errorf("%s has not answered: %w", p.PID, ctx.Err()))
-	}
-	if panicked != nil {
-		panic(panicked)
-	}
-	a, err := encoded(answer, failed)
+	a, err := encoded(in.asked.call(ctx, n, p.PID, q, done))
 	if err != nil {
 		return nil, actionStatus(err)
 	}
 	return &inspectv1.QueryResponse{Body: a}, nil
+}
+
+// call holds q's turn until proc returns. Either the answer or the client
+// leaving releases the inspect slot, whichever comes first.
+func (qs *questions) call(ctx context.Context, n *proc.Node, pid proc.PID, q *question, done func()) (proto.Message, error) {
+	release := sync.OnceFunc(done)
+	defer release()
+
+	type result struct {
+		body          proto.Message
+		err, panicked error
+	}
+	answered := make(chan result, 1) // the client may have left
+	go func() {
+		var a result
+		defer func() {
+			if r := recover(); r != nil {
+				a.panicked = fmt.Errorf("%v\n\n%s", r, debug.Stack())
+			}
+			release()
+			qs.end(pid, q)
+			answered <- a
+		}()
+		a.body, a.err = proc.AddrOf[proto.Message](pid).Call[proto.Message](patient{ctx, n}, n, q.body)
+	}()
+	select {
+	case a := <-answered:
+		if a.panicked != nil {
+			panic(a.panicked)
+		}
+		return a.body, a.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%s has not answered: %w", pid, ctx.Err())
+	}
 }
 
 // inspecting takes one of MaxInspects, which done gives back.

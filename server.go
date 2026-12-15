@@ -82,14 +82,12 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 	if sorted {
 		most, more := top(ps, req, by)
 		for _, r := range most {
-			info := processInfoTo(r.info)
-			bytes := processBytes(info)
-			if c.full(bytes) {
+			if !c.tryPut(r.info) {
 				if err := c.flush(); err != nil {
 					return err
 				}
+				c.tryPut(r.info)
 			}
-			c.put(info, bytes)
 		}
 		c.next.More = more
 		return c.flush()
@@ -103,9 +101,7 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 			c.next.More = true
 			break
 		}
-		info := processInfoTo(p)
-		bytes := processBytes(info)
-		if c.full(bytes) {
+		if !c.tryPut(p) {
 			if err := c.flush(); err != nil {
 				return err
 			}
@@ -114,10 +110,8 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 			if !runs || !matches(p, req) {
 				continue
 			}
-			info = processInfoTo(p)
-			bytes = processBytes(info)
+			c.tryPut(p)
 		}
-		c.put(info, bytes)
 		listed++
 	}
 	return c.flush()
@@ -145,11 +139,6 @@ var chunkOverhead = proto.Size(&inspectv1.ListProcessesResponse{
 	More:     true,
 })
 
-// processBytes includes the tag and length of a processes entry.
-func processBytes(info *inspectv1.ProcessInfo) int {
-	return protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(info))
-}
-
 // chunks sends a list in responses of at most chunkProcesses, and chunkBytes
 // unless one process alone takes more.
 type chunks struct {
@@ -158,14 +147,16 @@ type chunks struct {
 	size int // of next's processes
 }
 
-// full says whether next has no room for a process of so many bytes.
-func (c *chunks) full(bytes int) bool {
-	return len(c.next.Processes) == chunkProcesses || c.size > 0 && c.size+bytes > chunkBytes-chunkOverhead
-}
-
-func (c *chunks) put(info *inspectv1.ProcessInfo, bytes int) {
+// tryPut adds p if it fits. The first process always fits.
+func (c *chunks) tryPut(p proc.Info) bool {
+	info := processInfoTo(p)
+	bytes := protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(info))
+	if len(c.next.Processes) == chunkProcesses || c.size > 0 && c.size+bytes > chunkBytes-chunkOverhead {
+		return false
+	}
 	c.next.Processes = append(c.next.Processes, info)
 	c.size += bytes
+	return true
 }
 
 // flush sends next, and begins another.
