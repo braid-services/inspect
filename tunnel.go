@@ -145,8 +145,7 @@ type frames interface {
 // consoleCaller is the context key of the caller a console names.
 type consoleCaller struct{}
 
-// errNodeStopped ends a stream that has not ended closeWait after its node
-// stopped, and a dial the node's stop interrupts.
+// errNodeStopped ends watches, actions and console streams on node shutdown.
 var errNodeStopped = status.Error(codes.Unavailable, "inspect: node stopped")
 
 // tunnel is a console's stream that a node serves.
@@ -161,7 +160,7 @@ type tunnel struct {
 	mu      sync.Mutex
 	running map[uint64]context.CancelFunc
 	node    *proc.Node     // once it has stopped, no more requests run
-	wg      sync.WaitGroup // the requests running, and refusals being sent
+	wg      sync.WaitGroup // the Hello, requests running and refusals being sent
 }
 
 // serve sends the Hello, then runs each request s brings, until s fails or
@@ -173,13 +172,7 @@ type tunnel struct {
 // do. It returns once each request has ended, with the reason s ended.
 func (in *Inspector) serve(ctx context.Context, cancel context.CancelCauseFunc, n *proc.Node, s frames, c Console) error {
 	t := &tunnel{in: in, s: s, ctx: ctx, caller: c.Target, running: map[uint64]context.CancelFunc{}, node: n}
-	hello := &inspectv1.Hello{Node: nodeIDTo(n.ID()), Cluster: text(c.Cluster), Server: in.server()}
-	if err := s.Send(&inspectv1.FromNode{Answer: &inspectv1.FromNode_Hello{Hello: hello}}); err != nil {
-		if errors.Is(err, io.EOF) {
-			err = ended(s)
-		}
-		return err
-	}
+	t.wg.Add(1) // CloseSend waits for the Hello too
 	var drain sync.WaitGroup
 	defer drain.Wait()
 	drain.Go(func() {
@@ -200,6 +193,16 @@ func (in *Inspector) serve(ctx context.Context, cancel context.CancelCauseFunc, 
 		t.send.Unlock()
 		<-ctx.Done()
 	})
+	hello := &inspectv1.Hello{Node: nodeIDTo(n.ID()), Cluster: text(c.Cluster), Server: in.server()}
+	err := t.sendFrame(0, &inspectv1.FromNode{Answer: &inspectv1.FromNode_Hello{Hello: hello}})
+	t.wg.Done()
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			err = ended(s)
+		}
+		cancel(err)
+		return err
+	}
 	for {
 		f, err := s.Recv()
 		if err == nil {
@@ -371,7 +374,7 @@ var errFrameTooLarge = status.Errorf(codes.ResourceExhausted, "inspect: a frame 
 func (t *tunnel) sendLocked(id uint64, f *inspectv1.FromNode) error {
 	f.Id = id
 	if proto.Size(f) > maxFrame {
-		if f.GetWatch() != nil || f.GetListProcesses() != nil {
+		if f.GetHello() != nil || f.GetWatch() != nil || f.GetListProcesses() != nil {
 			return errFrameTooLarge
 		}
 		f = end(errFrameTooLarge)

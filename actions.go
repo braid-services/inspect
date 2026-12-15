@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -111,7 +113,7 @@ func (in *Inspector) Exit(ctx context.Context, req *inspectv1.ExitRequest) (*ins
 	case len(reason) > maxText:
 		return nil, status.Errorf(codes.InvalidArgument, "inspect: a reason of %d bytes, over %d", len(reason), maxText)
 	}
-	a := &inspectv1.Action{Method: "exit", Target: pid.Proto(), Reason: text(reason)}
+	a := &inspectv1.Action{Method: "exit", Target: pid.Proto(), Reason: clip(reason)}
 	return &inspectv1.ExitResponse{}, in.act(ctx, a, func(ctx context.Context) error { return n.Exit(ctx, pid, reason) })
 }
 
@@ -140,8 +142,15 @@ func body(a *anypb.Any) (proto.Message, error) {
 // status.
 func (in *Inspector) act(ctx context.Context, a *inspectv1.Action, run func(context.Context) error) error {
 	ctx, a.Caller = in.told(ctx)
+	n := in.node.Load()
+	if !in.events.beginAction(n) {
+		return errNodeStopped
+	}
+	defer in.events.endAction(n)
 	err := run(ctx)
-	a.Error = clip(errText(err))
+	if err != nil {
+		a.Error = clip(err.Error())
+	}
 	in.log.LogAttrs(ctx, slog.LevelInfo, "inspect: action",
 		slog.String("method", a.GetMethod()), slog.String("caller", a.GetCaller()),
 		slog.String("target", proc.PIDFromProto(a.GetTarget()).String()), slog.String("type", a.GetType()),
@@ -170,7 +179,17 @@ func (in *Inspector) callerOf(ctx context.Context) string {
 }
 
 // clip is s as text, cut to maxText bytes.
-func clip(s string) string { return text(s[:min(len(s), maxText)]) }
+func clip(s string) string {
+	valid := text(s[:min(len(s), maxText)])
+	if len(s) <= maxText && len(valid) <= maxText {
+		return valid
+	}
+	n := min(len(valid), maxText)
+	for n < len(valid) && !utf8.RuneStart(valid[n]) {
+		n--
+	}
+	return strings.Clone(valid[:n])
+}
 
 // actionStatus is how an action that failed reads over gRPC. A handler's
 // answer that is an error keeps its text, the handler's own, as Unknown; it

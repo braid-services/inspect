@@ -155,7 +155,7 @@ bug lastInLineFirst - $query 's/close\(line\[0\]\.turn\)/close(line[len(line)-1]
 bug cancelledAsked - $query 's/\tcase <-q\.turn:\n\t\tif ctx\.Err\(\) == nil \{/\tcase <-q.turn:\n\t\tif true {/'
 # A query whose client has given up is forgotten, though its process has it.
 bug queryForgotten - $query 's/patient\{ctx, n\}/ctx/'
-# Its process is not told when its client gives up.
+# Its process is not told the query's deadline.
 bug queryDeadlineUntold - $query 's/patient\{ctx, n\}/patient{context.WithoutCancel(ctx), n}/'
 # It waits for its answer once its node has stopped, for as long as its
 # process runs.
@@ -188,7 +188,7 @@ bug limitIgnored - $server 's/\t\tif listed == req\.GetLimit\(\)/\t\tif false \&
 # A response of a list holds however many processes there are.
 bug unboundedList - $server 's/len\(c\.next\.Processes\) == chunkProcesses \|\| //'
 # And however many bytes they take.
-bug unboundedBytes - $server 's/ \|\| c\.size > 0 && c\.size\+bytes > chunkBytes//'
+bug unboundedBytes - $server 's/ \|\| c\.size > 0 && c\.size\+bytes > chunkBytes-chunkOverhead//'
 # A list reads every process as it begins, and holds them all.
 bug listHeld - $server 's/\t\treturn n\.All\(\)\n/\t\treturn slices.Values(n.Processes())\n/'
 # A list that names its PIDs is of every process.
@@ -203,7 +203,7 @@ bug pidsAsGiven - $server 's/\tslices\.SortFunc\(pids, .*?\n\t\}\)\n//s; s/\t"cm
 bug pidsUnbounded - $server 's/if len\(ps\) > maxPIDs \{/if false {/'
 # The process that a response has no room for goes into the next as it was
 # before that response was sent.
-bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tbytes = proto\.Size\(info\)\n//s'
+bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tbytes = processBytes\(info\)\n//s'
 # Lists at once are not capped.
 bug uncappedLists - $server 's/\tselect \{\n\tcase in\.lists <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.lists \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d lists run already", cap\(in\.lists\)\)\n\t\}\n//'
 # The node looks at its mailboxes for every client that asks at once.
@@ -246,9 +246,9 @@ bug inspectsWaitLong - $query 's/min\((cmp\.Or\(.*?\)), maxInspectWait\)/$1/'
 # Watches at once are not capped.
 bug uncappedWatches - $events 's/\tselect \{\n\tcase in\.watches <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.watches \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d watches run already", cap\(in\.watches\)\)\n\t\}\n//'
 # A watch outlives its node.
-bug outlivesNode EndsWithNode $events 's/\t\tcase <-n\.Stopped\(\):\n\t\t\tstopped = true \/\/ what the ring holds goes out first\n//'
+bug outlivesNode EndsWithNode $events 's/\t\tcase <-stop:\n\t\t\tstop = nil [^\n]*\n//'
 # The kinds asked for are ignored.
-bug kindsIgnored Kinds $events 's/len\(req\.GetKinds\(\)\) > 0 && !slices\.Contains/false \&\& !slices.Contains/'
+bug kindsIgnored Kinds $events 's/len\(req\.GetKinds\(\)\) > 0 && !kinds/false \&\& !kinds/'
 # A position of another incarnation is taken as this one's.
 bug incarnationIgnored GapFirst $events 's/\t\tcase from\.GetIncarnation\(\) != inc:\n\t\t\tpos, gap = 0, true[^\n]*\n//'
 # Exit takes proc's own reasons.

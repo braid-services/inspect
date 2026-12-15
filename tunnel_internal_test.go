@@ -58,10 +58,58 @@ func TestTunnelHelloNotTaken(t *testing.T) {
 		if log := s.entries(); err == nil || len(log) != 1 || log[0].sent.GetHello() == nil { // the Hello alone, refused
 			t.Fatalf("%v, %v", err, s.entries())
 		}
+		ctx, cancel = context.WithCancelCause(t.Context())
+		defer cancel(nil)
 		denied := status.Error(codes.Unauthenticated, "no token")
 		held := []*inspectv1.ToNode{{Id: 1, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}}}
 		if err := in.serve(ctx, cancel, n, &endedStream{held: held, err: denied}, Console{}); err != denied {
 			t.Fatalf("%v", err)
+		}
+	})
+}
+
+// The Hello has the same size limit and shutdown timeout as other frames.
+// Guards I17, I18.
+func TestTunnelHelloBounds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New()
+		n, err := proc.NewNode(proc.Config{Admit: proc.AdmitAll, Name: "a", Resolver: proc.StaticResolver{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		s := &consoleStream{ctx: ctx, closed: true}
+		if err := in.serve(ctx, cancel, n, s, Console{Cluster: strings.Repeat("x", maxFrame)}); err != errFrameTooLarge || len(s.entries()) != 0 {
+			t.Errorf("oversized Hello: %v, sent %d frames", err, len(s.entries()))
+		}
+
+		ctx, cancel = context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		s = &consoleStream{ctx: ctx}
+		s.holding.Store(true)
+		done := make(chan error, 1)
+		go func() { done <- in.serve(ctx, cancel, n, s, Console{}) }()
+		synctest.Wait()
+		if err := n.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if len(s.entries()) > 0 {
+			t.Fatal("closed while sending the Hello")
+		}
+		time.Sleep(closeWait)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if err != errNodeStopped {
+				t.Fatalf("blocked Hello: %v", err)
+			}
+		default:
+			t.Fatal("still sending the Hello after closeWait")
 		}
 	})
 }

@@ -284,6 +284,52 @@ func TestListProcessesChunkBytes(t *testing.T) {
 	})
 }
 
+// The entries fit by themselves, but not with the response's other fields.
+// Guards I12.
+func TestListProcessesWireSize(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 256 << 10
+		c := cluster(t, nil, nil, "a")
+		n, ic := c.Node("a"), client(c, "a")
+		add := func(size int) {
+			t.Helper()
+			p, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error {
+				<-p.Context().Done()
+				return nil
+			}, proc.WithLabel(strings.Repeat("w", size)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Send(t.Context(), n, ping(1)); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		const limit = 32
+		for range limit - 2 {
+			add(1)
+		}
+		add(budget / 2)
+		ps, _ := list(t, ic, &inspectv1.ListProcessesRequest{})
+		// All IDs take one byte. Size the last label so the entries alone
+		// take exactly the budget, tags and lengths included.
+		entries := &inspectv1.ListProcessesResponse{Processes: append(ps, ps[len(ps)-1])}
+		add(budget/2 - (proto.Size(entries) - budget))
+		add(1)
+		for _, order := range []inspectv1.Order{inspectv1.Order_ORDER_UNSPECIFIED, inspectv1.Order_ORDER_MAILBOX_DEPTH} {
+			ps, chunks := list(t, ic, &inspectv1.ListProcessesRequest{Order: order, Limit: limit})
+			if len(ps) != limit || !chunks[len(chunks)-1].GetMore() {
+				t.Fatalf("%v: got %d processes, want %d and more", order, len(ps), limit)
+			}
+			for _, r := range chunks {
+				if size := proto.Size(r); size > budget {
+					t.Errorf("%v: %d processes took %d bytes", order, len(r.GetProcesses()), size)
+				}
+			}
+		}
+	})
+}
+
 // A list reads a process as its turn comes: one that exits before is left
 // out, and one spawned meanwhile is in the events alone, whose position the
 // list gives. A client that has not read it holds one of the lists that may

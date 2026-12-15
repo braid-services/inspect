@@ -50,6 +50,17 @@ fixed.
 - `ProcessInfo` shows the calls a process is waiting on, the 16 oldest
   (`calls`), and how many calls to it are not answered (`unanswered`).
 
+### Fixed
+
+- A query gives up its inspect slot before the next query of the same
+  process takes its turn.
+- A watch checks for cancellation between batches, even when it filters
+  every event out. On shutdown it drains actions already running too.
+- Clipped text fits in 1 KiB of valid UTF-8 without keeping a longer string
+  alive. The 256 KiB limit on a list response counts its wire overhead.
+- A console's Hello is subject to the 4 MiB frame limit and the 10s
+  shutdown timeout.
+
 ## v0.5.0 (2026-12-12)
 
 For braid.services/proc v0.5.0, whose wire is new: a cluster moves to it all

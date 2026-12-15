@@ -93,12 +93,14 @@ the client's state is the old node's.
 ## I04 A watch sends the kinds asked for alone
 
 A watch that names kinds sends events of those kinds only, and counts the
-others as seen.
+others as seen. It checks for cancellation between batches, even when it
+filters out every event.
 
-- **Enforced by:** `Watch` filters each event by its kind, which the ring
-  keeps with it
+- **Enforced by:** `Watch` looks up each event in a set of known kinds and
+  checks its context before each read of the ring
 - **Guards:** TestActionsAllowedPerNode, TestActionsAudited,
-  TestEveryNodeFoundFromOne, TestWatchKinds, FuzzWatch
+  TestEveryNodeFoundFromOne, TestWatchCancelsBetweenBatches, TestWatchKinds,
+  FuzzWatch
 - **FuzzWatch:** Kinds
 - **Broken on purpose:** `kindsIgnored`: TestActionsAllowedPerNode,
   TestActionsAudited, TestEveryNodeFoundFromOne, TestWatchKinds;
@@ -132,15 +134,17 @@ watch that sends nothing holds up no spawn, exit or dead letter.
 
 ## I07 A watch ends once its node has stopped, after its last event
 
-A watch ends with Unavailable once the node has stopped, having sent the
-events the ring held then; after a `Stop` that returned nil, those are
-all the node's, the exits of the processes it stopped included.
+A watch ends with Unavailable once the node has stopped and the actions
+already running have ended. It drains the ring, including those actions
+and, after a `Stop` that returned nil, the exits of the processes it stopped.
 
-- **Enforced by:** `Watch` sends what the ring holds once `Node.Stopped`
-  closes, then returns
+- **Enforced by:** `ring.beginAction` admits no action once `Node.Stopped`
+  closes. From then on, `Watch` ends only when `ring.after` finds neither
+  an event to send nor an action still running
 - **Builds on:** proc's I40 (Stopped closes once the first Stop has
   returned), I11 (no hook after a Stop that returned nil)
-- **Guards:** TestWatchEndsWhenNodeStops, FuzzWatch
+- **Guards:** TestActionAfterStop, TestWatchDrainsActions,
+  TestWatchEndsWhenNodeStops, FuzzWatch
 - **FuzzWatch:** EndsWithNode
 - **Broken on purpose:** `outlivesNode`, the watch blind to the node
   stopping: TestWatchEndsWhenNodeStops, in synctest's deadlock panic;
@@ -172,7 +176,7 @@ and is an `Action` event with the same.
 
 - **Enforced by:** `Inspector.act`, which runs every action
 - **Guards:** TestActionsAllowedPerNode, TestActionsAudited,
-  TestAllowCalls, TestConsoleActionsAllowedPerNode
+  TestAllowCalls, TestConsoleActionsAllowedPerNode, TestWatchDrainsActions
 - **Broken on purpose:** `actionUnrecorded`, no event: and
   `actionUnlogged`, no log line: each failed TestActionsAllowedPerNode,
   TestActionsAudited, TestAllowCalls, TestConsoleActionsAllowedPerNode.
@@ -220,16 +224,18 @@ processes with one to answer, whoever waits. An inspect call or a query waits
   timeout of `Call`, `Exit`'s check and `clip`
 - **Guards:** TestCall, TestClip, TestExitReasons, TestGetProcess,
   TestInspectsCapped, TestListOfPIDsReadsNoOther,
-  TestListProcessesChunkBytes, TestListProcessesChunks, TestListsOfPIDs,
+  TestListProcessesChunkBytes, TestListProcessesChunks,
+  TestListProcessesWireSize, TestListsOfPIDs,
   TestListsWhileTheNodeRuns, TestOneLookAtMailboxes, TestQueriesCapped,
-  TestQueriesOfAStuckProcess, TestQueriesUnansweredCapped, TestSortedLists,
-  TestSortedListsBounded, TestWatchesCapped
+  TestQueriesOfAStuckProcess, TestQueriesUnansweredCapped, TestQueryHandoff,
+  TestSortedLists, TestSortedListsBounded, TestWatchCancelsBetweenBatches,
+  TestWatchesCapped
 - **Broken on purpose:** `unboundedList`: TestListProcessesChunks.
   `sortedUnbounded`, a sorted list of any limit: TestSortedListsBounded.
   `looksAtOnce`: TestOneLookAtMailboxes. `pidsUnbounded`: TestListsOfPIDs.
   `pidsAmongAll`, every process read for those named:
   TestListOfPIDsReadsNoOther. `unboundedBytes`:
-  TestListProcessesChunkBytes. `listHeld`, every process read as the list
+  TestListProcessesChunkBytes, TestListProcessesWireSize. `listHeld`, every process read as the list
   begins: and `uncappedLists`: TestListsWhileTheNodeRuns.
   `uncappedInspects`: TestInspectsCapped, TestQueriesCapped.
   `waitersCapped`, a query that waits for its turn counted among those that
@@ -331,14 +337,14 @@ Inspector's `MaxWatches`, `MaxInspects` and `MaxLists`, and are released as
 they end.
 No frame the node sends is over 4 MiB, and one of 4 MiB goes as it is:
 an answer over it is ResourceExhausted in its place, and a watch or a list
-ends so.
+ends so. A Hello over the limit ends the stream without sending a frame.
 
 - **Enforced by:** `take`'s count of the requests running; the Inspector's
   semaphores, which its methods take on either transport; `sendLocked`'s
   size check
 - **Builds on:** I12
 - **Guards:** TestConsoleFramesTooLarge, TestConsoleRequestsCapped,
-  TestTunnelFrameLimit, FuzzTunnel
+  TestTunnelFrameLimit, TestTunnelHelloBounds, FuzzTunnel
 - **FuzzTunnel:** Bounded, Released
 - **Broken on purpose:** `uncappedRequests`: TestConsoleRequestsCapped;
   FuzzTunnel (Bounded). `framesUnchecked`, no size check:
@@ -356,14 +362,14 @@ ends it, whatever its requests are doing.
 - **Enforced by:** `take`, which drops a request read once the node has
   stopped before it judges a running ID a duplicate, a cancel still
   ending the request it names; `serve`'s drain, which waits for the
-  requests running and the refusals being sent, past a barrier on the
+  Hello, requests running and refusals being sent, past a barrier on the
   lock `take` counts them under, then closes its side under the send
   lock, which gRPC does after the frames it holds, its timer started as
   the node stopped
 - **Builds on:** I07; proc's I40 (Stopped closes once the first Stop has
   returned)
 - **Guards:** TestConsoleStreamEndsWithNode, TestTunnelEndsOnceNodeStopped,
-  TestTunnelOnceNodeStopped, FuzzTunnel
+  TestTunnelHelloBounds, TestTunnelOnceNodeStopped, FuzzTunnel
 - **FuzzTunnel:** Closed
 - **Broken on purpose:** `closeEarly`, the side closed before the
   requests end: TestConsoleStreamEndsWithNode, and
@@ -455,21 +461,23 @@ It is neither logged nor an event, though its process cannot take it. A
 process is sent a query once it has answered the one before, whether or not
 the client of that one still waits: so one that is stuck, or that answers
 none, holds one, however many are asked of it. It is sent them in the order
-they came, and none whose client has given up already. Its handler's ctx ends
-as its client gives up. A query that is refused, or that ends in a panic of
-the application's, leaves its process free for the next, and none waits once
-its node has stopped.
+they came, and none whose client has given up before its turn. The handler's
+`Msg.Context` carries the query's deadline, not a later cancellation by the
+client. A query that is refused, or that ends in a panic of the application's,
+leaves its process free for the next, and none waits once its node has stopped.
 
 - **Enforced by:** `Query`, which looks in `queries` alone; `questions`, where
-  a query is the first of its process's line until its call has returned;
+  a query stays first until its call returns, with `Query` releasing the
+  inspect slot before the next takes its turn;
   `patient`, the ctx of that call, which the node's stop ends, and the
   client's giving up does not; `onDeadLetter`, which passes over the message
   of one
 - **Builds on:** proc's I36 (a call fails once its process has exited, or its
   node stopped)
 - **Guards:** TestQueriesInLine, TestQueriesOfAStuckProcess, TestQuery,
-  TestQueryCancelledIsNotAsked, TestQueryDeadlineTold, TestQueryNeverAnswered,
-  TestQueryOnceNodeStopped, TestQueryPanics, TestRefusedQueryIsNoEvent
+  TestQueryCancelledIsNotAsked, TestQueryDeadlineTold, TestQueryHandoff,
+  TestQueryNeverAnswered, TestQueryOnceNodeStopped, TestQueryPanics,
+  TestRefusedQueryIsNoEvent
 - **Broken on purpose:** `actionsAllowQueries` and `queryIsAnAction`:
   TestQuery. `callsAllowQueries`: TestAllowCalls. `queriesPileUp`, each query
   sent as it is asked: and `queryForgotten`, one whose client gave up counted

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -289,6 +290,59 @@ func TestQueriesCapped(t *testing.T) {
 	})
 }
 
+// A heldAnswer waits for release when the Inspector encodes it.
+type heldAnswer struct {
+	proto.Message
+	release <-chan struct{}
+}
+
+func (a heldAnswer) ProtoReflect() protoreflect.Message {
+	<-a.release
+	return a.Message.ProtoReflect()
+}
+
+// A query gives up its slot before the next takes its turn, even while the
+// first answer is being encoded.
+// Guards I12, I21.
+func TestQueryHandoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, in := solo(t, inspect.MaxInspects(1), inspect.AllowQueries("set", ping(0)))
+		reply, release := make(chan struct{}), make(chan struct{})
+		p, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error {
+			m, err := p.Receive()
+			if err != nil {
+				return err
+			}
+			<-reply
+			_ = m.Reply(heldAnswer{m.Body, release}, nil)
+			return answering(p)
+		}, proc.WithLabel("set"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ask := func() <-chan error {
+			done := make(chan error, 1)
+			req := &inspectv1.QueryRequest{Target: byPID(p.PID()), Body: anyOf(t, ping(1))}
+			go func() { _, err := in.Query(t.Context(), req); done <- err }()
+			synctest.Wait()
+			return done
+		}
+		first, second := ask(), ask()
+		close(reply)
+		synctest.Wait()
+		if len(first) != 0 || len(second) != 1 {
+			t.Error("the second query should finish while the first answer is held")
+		}
+		close(release)
+		if err := <-second; err != nil {
+			t.Fatalf("next in line: %v", err)
+		}
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // A process is asked the queries that wait for it in the order they came, but
 // those whose clients have given up.
 // Guards I21.
@@ -445,8 +499,7 @@ func TestQueriesUnansweredCapped(t *testing.T) {
 	})
 }
 
-// A process is told when its query's client gives up, as a call's is: a handler
-// that waits with the query's ctx waits no longer than that.
+// A process is told the query's deadline, not of an earlier cancellation.
 // Guards I21.
 func TestQueryDeadlineTold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -470,8 +523,13 @@ func TestQueryDeadlineTold(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = query(t, client(c, "a"), byPID(s.PID()), ping(1), 3*time.Second)
-		code(t, err, codes.DeadlineExceeded)
+		ctx, cancel := context.WithCancel(t.Context())
+		req := &inspectv1.QueryRequest{Target: byPID(s.PID()), Body: anyOf(t, ping(1)), Timeout: durationpb.New(3 * time.Second)}
+		done := make(chan error, 1)
+		go func() { _, err := client(c, "a").Query(ctx, req); done <- err }()
+		synctest.Wait()
+		cancel()
+		code(t, <-done, codes.Canceled)
 		if d := next(t, waited); d != 3*time.Second {
 			t.Fatalf("the handler waited %v", d)
 		}

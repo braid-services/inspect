@@ -128,9 +128,8 @@ func (qs *questions) sent(pid proc.PID, body proto.Message) bool {
 	return len(line) > 0 && line[0].body == body
 }
 
-// patient is a ctx that ends once node has stopped, but says when its Context
-// does: a call made with it waits for its answer, and tells its process the
-// deadline.
+// patient passes on the query's deadline, but waits for an answer until
+// the node stops, even if the client cancels.
 type patient struct {
 	context.Context
 	node *proc.Node
@@ -174,7 +173,8 @@ func (in *Inspector) Query(ctx context.Context, req *inspectv1.QueryRequest) (*i
 		in.asked.end(p.PID, q)
 		return nil, err
 	}
-	defer done()
+	release := sync.OnceFunc(done)
+	defer release()
 	var answer proto.Message
 	var failed error
 	var panicked error // in a hook of the application's: raised where a Call's is
@@ -184,6 +184,7 @@ func (in *Inspector) Query(ctx context.Context, req *inspectv1.QueryRequest) (*i
 			if r := recover(); r != nil {
 				panicked = fmt.Errorf("%v\n\n%s", r, debug.Stack())
 			}
+			release() // before the next query takes its turn
 			in.asked.end(p.PID, q)
 			close(q.answered)
 		}()
