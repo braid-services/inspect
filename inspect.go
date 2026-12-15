@@ -99,7 +99,7 @@ func WithLogger(l *slog.Logger) Option {
 func KeepEvents(n int) Option {
 	return func(in *Inspector) {
 		if n > 0 {
-			in.keep = n
+			in.events = newRing(n)
 		}
 	}
 }
@@ -109,7 +109,7 @@ func KeepEvents(n int) Option {
 func MaxWatches(n int) Option {
 	return func(in *Inspector) {
 		if n > 0 {
-			in.maxWatches = n
+			in.watches = make(chan struct{}, n)
 		}
 	}
 }
@@ -121,7 +121,7 @@ func MaxWatches(n int) Option {
 func MaxInspects(n int) Option {
 	return func(in *Inspector) {
 		if n > 0 {
-			in.maxInspects = n
+			in.inspects = make(chan struct{}, n)
 		}
 	}
 }
@@ -132,7 +132,7 @@ func MaxInspects(n int) Option {
 func MaxLists(n int) Option {
 	return func(in *Inspector) {
 		if n > 0 {
-			in.maxLists = n
+			in.lists = make(chan struct{}, n)
 		}
 	}
 }
@@ -150,38 +150,39 @@ type Inspector struct {
 	queries  grants
 	caller   func(context.Context) string
 	log      *slog.Logger
-	keep     int
 	watches  chan struct{} // a slot per watch running
 	inspects chan struct{} // a slot per inspect call or query running
 	asked    questions     // the queries that processes have yet to answer
 	lists    chan struct{} // a slot per list being sent
 	looks    chan struct{} // the one slot of a look at every mailbox
-	// What New sets the semaphores to; their capacities.
-	maxWatches, maxInspects, maxLists int
 }
 
 // New returns an Inspector, to give its Hooks to a node's Config and then
 // Register it, or connect it to a console, for the node.
 func New(opts ...Option) *Inspector {
 	in := &Inspector{
-		calls:       grants{},
-		queries:     grants{},
-		asked:       questions{of: map[proc.PID][]*question{}},
-		caller:      peerAddr,
-		log:         slog.Default(),
-		keep:        defaultEventsKept,
-		maxWatches:  defaultMaxWatches,
-		maxInspects: defaultMaxInspects,
-		maxLists:    defaultMaxLists,
+		calls:   grants{},
+		queries: grants{},
+		asked:   questions{of: map[proc.PID][]*question{}},
+		caller:  peerAddr,
+		log:     slog.Default(),
+		looks:   make(chan struct{}, 1),
 	}
 	for _, o := range opts {
 		o(in)
 	}
-	in.events = newRing(in.keep)
-	in.watches = make(chan struct{}, in.maxWatches)
-	in.inspects = make(chan struct{}, in.maxInspects)
-	in.lists = make(chan struct{}, in.maxLists)
-	in.looks = make(chan struct{}, 1)
+	if in.events == nil {
+		in.events = newRing(defaultEventsKept)
+	}
+	if in.watches == nil {
+		in.watches = make(chan struct{}, defaultMaxWatches)
+	}
+	if in.inspects == nil {
+		in.inspects = make(chan struct{}, defaultMaxInspects)
+	}
+	if in.lists == nil {
+		in.lists = make(chan struct{}, defaultMaxLists)
+	}
 	return in
 }
 
@@ -224,10 +225,10 @@ func (in *Inspector) server() *inspectv1.Server {
 		Version:     v.inspect,
 		ProcVersion: v.proc,
 		Actions:     in.actions,
-		EventsKept:  uint32(in.keep),
-		MaxWatches:  uint32(in.maxWatches),
-		MaxInspects: uint32(in.maxInspects),
-		MaxLists:    uint32(in.maxLists),
+		EventsKept:  uint32(len(in.events.buf)),
+		MaxWatches:  uint32(cap(in.watches)),
+		MaxInspects: uint32(cap(in.inspects)),
+		MaxLists:    uint32(cap(in.lists)),
 		Calls:       allowedTo(in.calls),
 		Queries:     allowedTo(in.queries),
 	}

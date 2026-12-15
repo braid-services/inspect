@@ -146,7 +146,7 @@ bug actionsAllowQueries - $query 's/if !in\.queries\.allow/if !in.actions \&\& !
 # A client is told that it may call with what it may query with.
 bug queriesSaidAsCalls - $inspect 's/allowedTo\(in\.calls\)/allowedTo(in.queries)/'
 # A query is logged, and is an event.
-bug queryIsAnAction - $query 's/(\tgo func\(\) \{\n)/\t_ = in.act(ctx, \&inspectv1.Action{Method: "query", Target: p.PID.Proto()}, func(context.Context) error { return nil })\n$1/'
+bug queryIsAnAction - $query 's/(\ta, err := encoded\(in\.asked\.call)/\t_ = in.act(ctx, \&inspectv1.Action{Method: "query", Target: p.PID.Proto()}, func(context.Context) error { return nil })\n$1/'
 # A process is sent a query while it has one to answer.
 bug queriesPileUp - $query 's/\tcase <-q\.turn:\n/\tdefault:\n/'
 # The last of its line is sent it first.
@@ -174,7 +174,7 @@ bug refusedQueryKept - $query 's/\t\tin\.asked\.end\(p\.PID, q\)\n(\t\treturn ni
 # So is one whose query met a panic in WithCaller's func.
 bug callerPanicKept - $query 's/\tctx, _ = in\.told\(ctx\)\n//; s/\tdone, err := in\.inspecting\(\)\n/\tctx, _ = in.told(ctx)\n\tdone, err := in.inspecting()\n/'
 # A panic in a hook is not told.
-bug hookPanicHidden - $query 's/\tif panicked != nil \{/\tif false {/'
+bug hookPanicHidden - $query 's/if a\.panicked != nil \{/if false {/'
 # A query that its process cannot take is an event.
 bug queryDeadLetters - $events 's/\tif h\.asked\.sent\(to, body\) \{/\tif false {/'
 # So is nothing else that a process with a query to answer cannot take.
@@ -203,7 +203,7 @@ bug pidsAsGiven - $server 's/\tslices\.SortFunc\(pids, .*?\n\t\}\)\n//s; s/\t"cm
 bug pidsUnbounded - $server 's/if len\(ps\) > maxPIDs \{/if false {/'
 # The process that a response has no room for goes into the next as it was
 # before that response was sent.
-bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tbytes = processBytes\(info\)\n//s'
+bug heldOver - $server 's/\t\t\tp, runs := n\.Process\(p\.PID\)\n.*?\t\t\tc\.tryPut\(p\)\n/\t\t\tc.tryPut(p)\n/s'
 # Lists at once are not capped.
 bug uncappedLists - $server 's/\tselect \{\n\tcase in\.lists <- struct\{\}\{\}:\n\t\tdefer func\(\) \{ <-in\.lists \}\(\)\n\tdefault:\n\t\treturn status\.Errorf\(codes\.ResourceExhausted, "inspect: %d lists run already", cap\(in\.lists\)\)\n\t\}\n//'
 # The node looks at its mailboxes for every client that asks at once.
