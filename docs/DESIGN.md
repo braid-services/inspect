@@ -215,9 +215,9 @@ Counting those among `MaxInspects` would have eight processes that answer
 nothing end all queries, and all inspect calls too.
 
 The query's call waits for as long as its process takes, or its node runs, but
-tells the process the client's deadline (`patient`). A handler that asks
-another process, or a database, with the query's ctx then gives up with the
-client, and goes on to its mail.
+tells the process the query's deadline (`patient`). A handler that asks
+another process or a database with `Msg.Context` gives up at that deadline.
+Cancelling the request earlier ends the client's wait, not the handler's.
 
 A query that its process cannot take, its mailbox being full, is a dead letter
 to proc, which counts it among the node's. It is no event here, for the

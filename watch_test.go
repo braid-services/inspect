@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"braid.services/inspect"
 	inspectv1 "braid.services/inspect/proto/braid/inspect/v1"
@@ -376,6 +377,69 @@ func TestWatchEndsWhenNodeStops(t *testing.T) {
 		if !slices.Equal(reasons, []string{"shutdown", "shutdown", "shutdown"}) || len(s.sent) != 0 {
 			t.Fatalf("exits %v, %d more", reasons, len(s.sent))
 		}
+	})
+}
+
+// A call that has reached proc owes an event even if the node stops while
+// the Inspector encodes the answer.
+// Guards I07, I09.
+func TestWatchDrainsActions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, in := solo(t, inspect.AllowActions(), inspect.WithLogger(quiet))
+		release := make(chan struct{})
+		p, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error {
+			m, err := p.Receive()
+			if err != nil {
+				return err
+			}
+			_ = m.Reply(heldAnswer{m.Body, release}, nil)
+			return waiting(p)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, done := watchDirect(t.Context(), in, &inspectv1.WatchRequest{Kinds: []inspectv1.EventKind{inspectv1.EventKind_EVENT_KIND_ACTION}}, 1)
+		req := &inspectv1.CallRequest{Target: byPID(p.PID()), Body: anyOf(t, ping(1))}
+		called := make(chan error, 1)
+		go func() { _, err := in.Call(t.Context(), req); called <- err }()
+		synctest.Wait()
+		if err := n.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		close(release)
+		if err := <-called; err != nil {
+			t.Fatal(err)
+		}
+		code(t, <-done, codes.Unavailable)
+		if len(s.sent) != 1 || (<-s.sent).GetEvent().GetAction().GetMethod() != "call" {
+			t.Fatal("watch ended without the call")
+		}
+	})
+}
+
+// An action still looking up its caller when the node stops never starts.
+// Guards I07.
+func TestActionAfterStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		n, in := solo(t, inspect.AllowActions(), inspect.WithLogger(quiet), inspect.WithCaller(func(context.Context) string {
+			<-release
+			return "ann"
+		}))
+		p, err := n.Spawn(waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := &inspectv1.SendRequest{Target: byPID(p.PID()), Body: anyOf(t, ping(1))}
+		done := make(chan error, 1)
+		go func() { _, err := in.Send(t.Context(), req); done <- err }()
+		synctest.Wait()
+		if err := n.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		code(t, <-done, codes.Unavailable)
 	})
 }
 

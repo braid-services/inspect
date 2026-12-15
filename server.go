@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"iter"
+	"math"
 	"slices"
 	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -81,7 +83,7 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 		most, more := top(ps, req, by)
 		for _, r := range most {
 			info := processInfoTo(r.info)
-			bytes := proto.Size(info)
+			bytes := processBytes(info)
 			if c.full(bytes) {
 				if err := c.flush(); err != nil {
 					return err
@@ -102,7 +104,7 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 			break
 		}
 		info := processInfoTo(p)
-		bytes := proto.Size(info)
+		bytes := processBytes(info)
 		if c.full(bytes) {
 			if err := c.flush(); err != nil {
 				return err
@@ -113,7 +115,7 @@ func (in *Inspector) list(_ context.Context, req *inspectv1.ListProcessesRequest
 				continue
 			}
 			info = processInfoTo(p)
-			bytes = proto.Size(info)
+			bytes = processBytes(info)
 		}
 		c.put(info, bytes)
 		listed++
@@ -136,6 +138,18 @@ func processes(n *proc.Node, pids []proc.PID) iter.Seq[proc.Info] {
 	}
 }
 
+// Reserve the largest position, timestamp and More before the list is read.
+var chunkOverhead = proto.Size(&inspectv1.ListProcessesResponse{
+	Position: &inspectv1.Position{Incarnation: math.MaxUint64, Sequence: math.MaxUint64},
+	Time:     &timestamppb.Timestamp{Seconds: -1, Nanos: 999_999_999},
+	More:     true,
+})
+
+// processBytes includes the tag and length of a processes entry.
+func processBytes(info *inspectv1.ProcessInfo) int {
+	return protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(info))
+}
+
 // chunks sends a list in responses of at most chunkProcesses, and chunkBytes
 // unless one process alone takes more.
 type chunks struct {
@@ -146,7 +160,7 @@ type chunks struct {
 
 // full says whether next has no room for a process of so many bytes.
 func (c *chunks) full(bytes int) bool {
-	return len(c.next.Processes) == chunkProcesses || c.size > 0 && c.size+bytes > chunkBytes
+	return len(c.next.Processes) == chunkProcesses || c.size > 0 && c.size+bytes > chunkBytes-chunkOverhead
 }
 
 func (c *chunks) put(info *inspectv1.ProcessInfo, bytes int) {

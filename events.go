@@ -2,7 +2,6 @@ package inspect
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"google.golang.org/grpc"
@@ -25,10 +24,11 @@ type event struct {
 // one takes constant time, whoever watches: a watcher keeps its own place,
 // and one the ring overtakes is told of its gap.
 type ring struct {
-	mu    sync.Mutex
-	buf   []event
-	next  uint64        // the number the next event gets
-	grown chan struct{} // closed when an event is added, then replaced
+	mu      sync.Mutex
+	buf     []event
+	next    uint64        // the number the next event gets
+	grown   chan struct{} // closed on an event or the last action ending after stop
+	pending int           // actions that may still add an event
 }
 
 func newRing(n int) *ring {
@@ -41,8 +41,32 @@ func (r *ring) add(kind inspectv1.EventKind, ev *inspectv1.Event) {
 	ev.Sequence, ev.Time = r.next, timestamppb.Now() // in order of sequence
 	r.buf[(r.next-1)%uint64(len(r.buf))] = event{kind, ev}
 	r.next++
+	r.wake()
+}
+
+func (r *ring) wake() {
 	close(r.grown)
 	r.grown = make(chan struct{})
+}
+
+// An action admitted before the node stopped may publish after its last hook.
+func (r *ring) beginAction(n *proc.Node) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if stopped(n) {
+		return false
+	}
+	r.pending++
+	return true
+}
+
+func (r *ring) endAction(n *proc.Node) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pending--
+	if r.pending == 0 && stopped(n) {
+		r.wake()
+	}
 }
 
 // last is the number of the latest event, 0 before the first.
@@ -54,8 +78,8 @@ func (r *ring) last() uint64 {
 
 // after returns at most n of the events numbered after seq that the ring
 // holds, oldest first; the number of the oldest it holds, or the next if it
-// holds none; and a channel closed once another is added.
-func (r *ring) after(seq uint64, n int) (evs []event, oldest uint64, grown <-chan struct{}) {
+// holds none; when to look again; and whether an action is still running.
+func (r *ring) after(seq uint64, n int) (evs []event, oldest uint64, grown <-chan struct{}, pending bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	oldest = 1
@@ -65,7 +89,7 @@ func (r *ring) after(seq uint64, n int) (evs []event, oldest uint64, grown <-cha
 	for s := max(seq+1, oldest); s < r.next && len(evs) < n; s++ {
 		evs = append(evs, r.buf[(s-1)%uint64(len(r.buf))])
 	}
-	return evs, oldest, r.grown
+	return evs, oldest, r.grown, r.pending != 0
 }
 
 // hooks turn what the node reports into events.
@@ -156,9 +180,18 @@ func (in *Inspector) watch(ctx context.Context, req *inspectv1.WatchRequest, sen
 			pos = from.GetSequence()
 		}
 	}
-	stopped := false
+	kinds := map[inspectv1.EventKind]bool{}
+	for _, k := range req.GetKinds() {
+		if _, known := inspectv1.EventKind_name[int32(k)]; known {
+			kinds[k] = true
+		}
+	}
+	stop := n.Stopped()
 	for {
-		evs, oldest, grown := in.events.after(pos, watchBatch)
+		if ctx.Err() != nil {
+			return nil
+		}
+		evs, oldest, grown, pending := in.events.after(pos, watchBatch)
 		if gap || pos+1 < oldest {
 			pos, gap = max(pos, oldest-1), false
 			next := &inspectv1.Position{Incarnation: inc, Sequence: pos + 1}
@@ -168,7 +201,7 @@ func (in *Inspector) watch(ctx context.Context, req *inspectv1.WatchRequest, sen
 		}
 		for _, e := range evs {
 			pos = e.ev.GetSequence()
-			if len(req.GetKinds()) > 0 && !slices.Contains(req.GetKinds(), e.kind) {
+			if len(req.GetKinds()) > 0 && !kinds[e.kind] {
 				continue
 			}
 			if err := send(&inspectv1.WatchResponse{Kind: &inspectv1.WatchResponse_Event{Event: e.ev}}); err != nil {
@@ -178,15 +211,15 @@ func (in *Inspector) watch(ctx context.Context, req *inspectv1.WatchRequest, sen
 		if len(evs) > 0 {
 			continue
 		}
-		if stopped {
-			return status.Error(codes.Unavailable, "inspect: node stopped")
+		if stop == nil && !pending {
+			return errNodeStopped
 		}
 		select {
 		case <-grown:
 		case <-ctx.Done():
 			return nil
-		case <-n.Stopped():
-			stopped = true // what the ring holds goes out first
+		case <-stop:
+			stop = nil // drain the ring and any actions still running
 		}
 	}
 }

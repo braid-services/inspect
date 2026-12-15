@@ -179,7 +179,8 @@ event, however often a page asks. `AllowActions` allows no query. `GetNode`
 says which are allowed (`Server.queries`).
 
 A query waits for its answer 1s, or as long as its `timeout` says, 10s at
-most. A process has one query at a time to answer. Another waits for it, so
+most. The process sees that deadline in `Msg.Context`, not an earlier
+cancellation. It has one query at a time to answer. Another waits for it, so
 those asked of a process that is stuck do not fill its mailbox.
 
 ## Actions

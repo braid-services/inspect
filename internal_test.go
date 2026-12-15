@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -31,13 +32,13 @@ func TestRingAfter(t *testing.T) {
 		for range 3 {
 			r.add(inspectv1.EventKind_EVENT_KIND_SPAWNED, &inspectv1.Event{})
 		}
-		if evs, oldest, _ := r.after(0, 2); len(evs) != 2 || oldest != 1 {
+		if evs, oldest, _, _ := r.after(0, 2); len(evs) != 2 || oldest != 1 {
 			t.Fatalf("one short of full: %d events, oldest %d", len(evs), oldest)
 		}
 		for range 3 {
 			r.add(inspectv1.EventKind_EVENT_KIND_SPAWNED, &inspectv1.Event{})
 		}
-		if evs, oldest, _ := r.after(0, 9); len(evs) != 4 || oldest != 3 || evs[0].ev.GetSequence() != 3 {
+		if evs, oldest, _, _ := r.after(0, 9); len(evs) != 4 || oldest != 3 || evs[0].ev.GetSequence() != 3 {
 			t.Fatalf("overwritten: %d events, oldest %d", len(evs), oldest)
 		}
 	})
@@ -100,10 +101,46 @@ func TestClip(t *testing.T) {
 	if got := clip("short"); got != "short" {
 		t.Fatalf("%q", got)
 	}
-	long := strings.Repeat("€", maxText) // three bytes each: the cut splits one
-	if got := clip(long); got != strings.Repeat("€", maxText/3)+"\uFFFD" || !utf8.ValidString(got) {
-		t.Fatalf("%d bytes: %q", len(got), got[len(got)-8:])
+	long := strings.Repeat("a", 1<<20)
+	if got := clip(long); got != long[:maxText] || unsafe.StringData(got) == unsafe.StringData(long) {
+		t.Fatal("a clipped name kept its backing string or lost its prefix")
 	}
+	for s, want := range map[string]string{
+		strings.Repeat("€", maxText):            strings.Repeat("€", maxText/3),
+		strings.Repeat("a", maxText-1) + "\xff": strings.Repeat("a", maxText-1),
+		"\xff" + strings.Repeat("a", maxText):   "�" + strings.Repeat("a", maxText-3),
+	} {
+		if got := clip(s); got != want || !utf8.ValidString(got) {
+			t.Errorf("clip: %d bytes: %q, want %q", len(got), got, want)
+		}
+	}
+}
+
+// Cancellation stops a watch between batches even if it sends nothing else.
+// Guards I04, I12.
+func TestWatchCancelsBetweenBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New()
+		n, _, _ := served(t, in)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		from := &inspectv1.Position{Incarnation: n.ID().Incarnation}
+		in.events.add(inspectv1.EventKind_EVENT_KIND_EXITED, &inspectv1.Event{})
+		for range watchBatch {
+			in.events.add(inspectv1.EventKind_EVENT_KIND_SPAWNED, &inspectv1.Event{})
+		}
+		in.events.add(inspectv1.EventKind_EVENT_KIND_EXITED, &inspectv1.Event{})
+		kinds := []inspectv1.EventKind{-1, 1000000, inspectv1.EventKind_EVENT_KIND_EXITED}
+		sent := 0
+		err := in.watch(ctx, &inspectv1.WatchRequest{From: from, Kinds: kinds}, func(*inspectv1.WatchResponse) error {
+			sent++
+			cancel()
+			return nil
+		})
+		if err != nil || sent != 1 {
+			t.Fatalf("cancelled watch sent %d: %v", sent, err)
+		}
+	})
 }
 
 // Calls that begin one after another are sorted so whenever the node reads
