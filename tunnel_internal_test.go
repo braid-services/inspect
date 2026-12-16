@@ -284,6 +284,20 @@ func TestTunnelCancelStopsList(t *testing.T) {
 	})
 }
 
+// A cancelled stream still reports the error the RPC returned.
+func TestStreamKeepsRPCError(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rpc := func(context.Context, int, func(int) error) error {
+		cancel()
+		return errFrameTooLarge
+	}
+	f := streamed(nil, 1, rpc, 0, nil)(ctx)
+	if got := codes.Code(f.GetEnd().GetCode()); got != codes.ResourceExhausted {
+		t.Fatalf("stream ended with %v", got)
+	}
+}
+
 // A frame of maxFrame bytes is sent as it is, and one a byte longer is
 // sent as ResourceExhausted, gRPC taking no message over maxFrame.
 // Guards I17.
@@ -302,6 +316,12 @@ func TestTunnelFrameLimit(t *testing.T) {
 	}
 	if err := tn.sendLocked(7, frame(n+1)); err != nil {
 		t.Fatal(err)
+	}
+	// A list, unlike a last frame, must fail the send so the RPC
+	// ends with one error, not an error followed by another frame.
+	list := &inspectv1.ListProcessesResponse{Processes: []*inspectv1.ProcessInfo{{Label: strings.Repeat("x", maxFrame)}}}
+	if err := tn.sendLocked(7, &inspectv1.FromNode{Answer: &inspectv1.FromNode_ListProcesses{ListProcesses: list}}); err != errFrameTooLarge {
+		t.Fatalf("oversized list frame: %v", err)
 	}
 	log := s.entries()
 	if len(log) != 2 || len(log[0].sent.GetEnd().GetMessage()) != n || codes.Code(log[1].sent.GetEnd().GetCode()) != codes.ResourceExhausted || log[1].sent.GetId() != 7 {

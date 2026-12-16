@@ -63,7 +63,7 @@ type last []*ranked
 
 func (h last) Len() int { return len(h) }
 func (h last) Less(i, j int) bool {
-	return cmp.Or(cmp.Compare(h[i].much, h[j].much), cmp.Compare(h[j].info.PID.ID, h[i].info.PID.ID)) < 0
+	return cmp.Or(cmp.Compare(h[i].much, h[j].much), cmp.Compare(h[j].info.PID.ID, h[i].info.PID.ID)) < 0 //nomutant:conditionals-boundary the heap compares distinct entries, one per local process ID
 }
 func (h last) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
 func (h *last) Push(x any)   { *h = append(*h, x.(*ranked)) }

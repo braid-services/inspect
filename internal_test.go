@@ -44,6 +44,40 @@ func TestRingAfter(t *testing.T) {
 	})
 }
 
+// Once the node stops, a watcher waiting on an empty ring wakes when
+// the last action ends, even if it added no event.
+func TestLastActionWakesWatchersAfterStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New()
+		n, _, _ := served(t, in)
+		r := in.events
+		check := func(wake bool) {
+			t.Helper()
+			_, _, grown, _ := r.after(0, 1)
+			r.endAction(n)
+			select {
+			case <-grown:
+				if !wake {
+					t.Fatal("woke a watcher with no change")
+				}
+			default:
+				if wake {
+					t.Fatal("a watcher missed the last action ending")
+				}
+			}
+		}
+		r.beginAction(n)
+		check(false)
+		r.beginAction(n)
+		r.beginAction(n)
+		if err := n.Stop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+		check(true)
+	})
+}
+
 func TestBuildVersions(t *testing.T) {
 	if v := buildVersions(nil, false); v != (moduleVersions{}) {
 		t.Fatalf("no build information: %+v", v)
@@ -101,6 +135,10 @@ func TestClip(t *testing.T) {
 	if got := clip("short"); got != "short" {
 		t.Fatalf("%q", got)
 	}
+	fits := strings.Repeat("a", maxText)
+	if got := clip(fits); got != fits || unsafe.StringData(got) != unsafe.StringData(fits) {
+		t.Fatal("a name that fits exactly was changed or copied")
+	}
 	long := strings.Repeat("a", 1<<20)
 	if got := clip(long); got != long[:maxText] || unsafe.StringData(got) == unsafe.StringData(long) {
 		t.Fatal("a clipped name kept its backing string or lost its prefix")
@@ -139,6 +177,99 @@ func TestWatchCancelsBetweenBatches(t *testing.T) {
 		})
 		if err != nil || sent != 1 {
 			t.Fatalf("cancelled watch sent %d: %v", sent, err)
+		}
+	})
+}
+
+func TestQueryReleasesBeforePassingTheTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, _ := served(t, New())
+		pid := proc.PID{Node: n.ID().Name, Incarnation: n.ID().Incarnation, ID: 1}
+		qs := questions{of: make(map[proc.PID][]*question)}
+		first := &question{turn: make(chan struct{}), body: &inspectv1.Event{}}
+		next := &question{turn: make(chan struct{})}
+		for _, q := range []*question{first, next} {
+			if err := qs.join(pid, q, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Even a call to a missing process must give the slot back first.
+		_, err := qs.call(t.Context(), n, pid, first, func() {
+			select {
+			case <-next.turn:
+				t.Error("the next query took its turn before the slot was free")
+			default:
+			}
+		})
+		if !errors.Is(err, proc.ErrNoProc) || qs.waiting != 0 {
+			t.Fatalf("call: %v, %d still waiting", err, qs.waiting)
+		}
+	})
+}
+
+func TestListChunkExactFit(t *testing.T) {
+	c := chunks{next: &inspectv1.ListProcessesResponse{}}
+	p := proc.Info{Label: "worker"}
+	if !c.tryPut(p) {
+		t.Fatal("the first process must fit")
+	}
+	// Leave exactly enough room for one more process of the same size.
+	c.size = chunkBytes - chunkOverhead - c.size
+	if !c.tryPut(p) || c.tryPut(p) {
+		t.Fatal("the last process did not fill the chunk exactly")
+	}
+}
+
+func TestListsAcrossAChunkBoundary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New()
+		n, _, _ := served(t, in)
+		drain := make(chan struct{})
+		pids := make([]proc.PID, 0, 2)
+		for range 2 {
+			w, err := n.Spawn(func(p *proc.Process[proto.Message]) error {
+				select {
+				case <-drain:
+					_, _ = p.Receive()
+				case <-p.Context().Done():
+				}
+				<-p.Context().Done()
+				return nil
+			}, proc.WithLabel(strings.Repeat("x", chunkBytes/2)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pids = append(pids, w.PID())
+			if err := w.Send(t.Context(), n, &inspectv1.Event{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// An explicit PID list must stop as soon as its reader does.
+		for range processes(n, pids) {
+			break
+		}
+		sorted := &inspectv1.ListProcessesRequest{Order: inspectv1.Order_ORDER_MAILBOX_DEPTH, Limit: 2}
+		sent := 0
+		err := in.list(t.Context(), sorted, func(*inspectv1.ListProcessesResponse) error {
+			sent++
+			return context.Canceled
+		})
+		if !errors.Is(err, context.Canceled) || sent != 1 {
+			t.Fatalf("sent %d chunks after a failed send: %v", sent, err)
+		}
+		// The second process no longer matches by the time the first
+		// chunk has been sent. It must not appear in the next one.
+		listed := 0
+		err = in.list(t.Context(), &inspectv1.ListProcessesRequest{MinMailbox: 1}, func(r *inspectv1.ListProcessesResponse) error {
+			if listed == 0 {
+				close(drain)
+				synctest.Wait()
+			}
+			listed += len(r.GetProcesses())
+			return nil
+		})
+		if err != nil || listed != 1 {
+			t.Fatalf("listed %d processes: %v", listed, err)
 		}
 	})
 }
