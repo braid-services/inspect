@@ -3,7 +3,17 @@
 Each release says what broke and how to move, what was added, and what was
 fixed.
 
-## Unreleased
+## v0.6.0 (2026-12-16)
+
+Upgrade consoles before nodes. `ListProcesses` now streams its results.
+
+Requires [proc v0.6.0](https://github.com/braid-services/proc/releases/tag/v0.6.0).
+Its wire is compatible with v0.5.0, but `proc.Info` now contains a slice.
+Compare individual fields and use `proc.PID` rather than `proc.Info` as a map key.
+
+```sh
+go get braid.services/inspect@v0.6.0
+```
 
 ### Breaking
 
