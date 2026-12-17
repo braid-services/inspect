@@ -281,6 +281,16 @@ bug cancelIgnored Cancelled $tunnel 's/\t\tif running \{\n\t\t\tcancel\(\)\n\t\t
 # The waits before connecting again are drawn in whole seconds, so nodes
 # whose streams ended together connect again together.
 bug lockstepReconnect - $tunnel 's/\t\twait := jitter\(ceiling\)\n/\t\twait := jitter(ceiling\/time.Second) * time.Second\n/'
+# The stream ends with ConnectTo's ctx, cut where its side would close.
+bug quitCuts - $tunnel 's/context\.WithCancelCause\(context\.WithoutCancel\(ctx\)\)/context.WithCancelCause(ctx)/'
+# A ctx already done dials, and a stream opens.
+bug doneDials - $tunnel 's/\tif ctx\.Err\(\) != nil \{\n\t\treturn context\.Cause\(ctx\)\n\t\}\n//'
+# The dial is blind to ConnectTo's ctx.
+bug dialPastQuit - $tunnel 's/\t\tcase <-ctx\.Done\(\):\n\t\t\tcancel\(context\.Cause\(ctx\)\)\n//'
+# So is the stream: it closes its side only once the node stops.
+bug quitUnheard - $tunnel 's/\t\tcase <-quit\.Done\(\):\n\t\t\tcause, quitting = context\.Cause\(quit\), true\n//'
+# The requests running go on once it is done, and the side stays open.
+bug quitLeavesRequests - $tunnel 's/\t\tif quitting \{/\t\tif false \&\& quitting {/'
 
 [ "$mode" != list ] || exit 0
 bugs=${BUGS:-}

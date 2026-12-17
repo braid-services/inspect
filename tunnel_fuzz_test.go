@@ -178,7 +178,7 @@ func tunnelScenario(t *testing.T, o ops) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	s := &consoleStream{ctx: ctx, push: make(chan *inspectv1.ToNode)}
 	done := make(chan error, 1)
-	go func() { done <- in.serve(ctx, cancel, n, s, Console{Target: "console", Cluster: "c"}) }()
+	go func() { done <- in.serve(t.Context(), ctx, cancel, n, s, Console{Target: "console", Cluster: "c"}) }()
 	synctest.Wait() // the Hello is the log's first entry
 	var served error
 	ended := false

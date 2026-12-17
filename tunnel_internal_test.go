@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,6 +25,12 @@ import (
 // serves its tunnel on a consoleStream: serve's result comes on done.
 func served(t *testing.T, in *Inspector) (n *proc.Node, s *consoleStream, done chan error) {
 	t.Helper()
+	return servedUntil(t, in, t.Context())
+}
+
+// servedUntil is served, with quit as ConnectTo's ctx.
+func servedUntil(t *testing.T, in *Inspector, quit context.Context) (n *proc.Node, s *consoleStream, done chan error) {
+	t.Helper()
 	n, err := proc.NewNode(proc.Config{Admit: proc.AdmitAll, Name: "a", Resolver: proc.StaticResolver{}, Hooks: []proc.Hooks{in.Hooks()}})
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +43,7 @@ func served(t *testing.T, in *Inspector) (n *proc.Node, s *consoleStream, done c
 	ctx, cancel := context.WithCancelCause(t.Context())
 	s = &consoleStream{ctx: ctx, push: make(chan *inspectv1.ToNode), release: make(chan struct{})}
 	done = make(chan error, 1)
-	go func() { done <- in.serve(ctx, cancel, n, s, Console{Target: "console"}) }()
+	go func() { done <- in.serve(quit, ctx, cancel, n, s, Console{Target: "console"}) }()
 	synctest.Wait()
 	return n, s, done
 }
@@ -54,7 +61,7 @@ func TestTunnelHelloNotTaken(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		defer cancel(nil)
 		s := &consoleStream{ctx: ctx, closed: true}
-		err = in.serve(ctx, cancel, n, s, Console{})
+		err = in.serve(t.Context(), ctx, cancel, n, s, Console{})
 		if log := s.entries(); err == nil || len(log) != 1 || log[0].sent.GetHello() == nil { // the Hello alone, refused
 			t.Fatalf("%v, %v", err, s.entries())
 		}
@@ -62,7 +69,7 @@ func TestTunnelHelloNotTaken(t *testing.T) {
 		defer cancel(nil)
 		denied := status.Error(codes.Unauthenticated, "no token")
 		held := []*inspectv1.ToNode{{Id: 1, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}}}
-		if err := in.serve(ctx, cancel, n, &endedStream{held: held, err: denied}, Console{}); err != denied {
+		if err := in.serve(t.Context(), ctx, cancel, n, &endedStream{held: held, err: denied}, Console{}); err != denied {
 			t.Fatalf("%v", err)
 		}
 	})
@@ -83,7 +90,7 @@ func TestTunnelHelloBounds(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		defer cancel(nil)
 		s := &consoleStream{ctx: ctx, closed: true}
-		if err := in.serve(ctx, cancel, n, s, Console{Cluster: strings.Repeat("x", maxFrame)}); err != errFrameTooLarge || len(s.entries()) != 0 {
+		if err := in.serve(t.Context(), ctx, cancel, n, s, Console{Cluster: strings.Repeat("x", maxFrame)}); err != errFrameTooLarge || len(s.entries()) != 0 {
 			t.Errorf("oversized Hello: %v, sent %d frames", err, len(s.entries()))
 		}
 
@@ -92,7 +99,7 @@ func TestTunnelHelloBounds(t *testing.T) {
 		s = &consoleStream{ctx: ctx}
 		s.holding.Store(true)
 		done := make(chan error, 1)
-		go func() { done <- in.serve(ctx, cancel, n, s, Console{}) }()
+		go func() { done <- in.serve(t.Context(), ctx, cancel, n, s, Console{}) }()
 		synctest.Wait()
 		if err := n.Stop(t.Context()); err != nil {
 			t.Fatal(err)
@@ -165,6 +172,64 @@ func TestTunnelOnceNodeStopped(t *testing.T) {
 		time.Sleep(closeWait)
 		synctest.Wait()
 		if err := <-done; err != errNodeStopped {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+// A node whose ConnectTo's ctx is done runs no request it reads from then
+// on, whatever its ID: it cancels those it runs, then closes its side, and
+// ends the stream itself if it has not ended closeWait after.
+// Guards I18.
+func TestTunnelOnceQuit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := New(WithLogger(slog.New(slog.DiscardHandler)))
+		ctx, quit := context.WithCancelCause(t.Context())
+		n, s, done := servedUntil(t, in, ctx)
+		for range 2 {
+			if _, err := n.Spawn(func(p *proc.Process[*wrapperspb.Int64Value]) error { _, err := p.Receive(); return err }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.holding.Store(true)
+		push := func(f *inspectv1.ToNode) {
+			s.push <- f
+			synctest.Wait()
+		}
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_Watch{Watch: &inspectv1.WatchRequest{From: &inspectv1.Position{Incarnation: n.ID().Incarnation}}}})
+		left := errors.New("left")
+		quit(left)
+		synctest.Wait()
+		push(&inspectv1.ToNode{Id: 2, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}})
+		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}}) // the watch's ID
+		s.holding.Store(false)
+		close(s.release)
+		synctest.Wait()
+
+		var got []string
+		for _, e := range s.entries() {
+			switch {
+			case closing(e):
+				got = append(got, "closed")
+			case e.sent.GetWatch() != nil:
+				got = append(got, fmt.Sprintf("#%d", e.sent.GetWatch().GetEvent().GetSequence()))
+			case e.sent.GetEnd() != nil:
+				got = append(got, codes.Code(e.sent.GetEnd().GetCode()).String())
+			case e.sent != nil && e.sent.GetHello() == nil:
+				got = append(got, "answer")
+			}
+		}
+		if want := []string{"#1", "Canceled", "closed"}; !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("ended before closeWait: %v", err)
+		default:
+		}
+		time.Sleep(closeWait)
+		synctest.Wait()
+		if err := <-done; err != left {
 			t.Fatalf("%v", err)
 		}
 	})

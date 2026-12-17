@@ -84,9 +84,11 @@ Each node connects for itself, never for another, and sends nothing but
 its `Hello` and the answers to what the console asks. When its stream
 ends, it connects again after a wait drawn at random below a ceiling,
 2s at first and doubling up to 2 minutes, so nodes whose console
-restarted come back at moments apart. `ConnectTo` returns once `ctx` is
-done or the node has stopped. gRPC dials through the proxy that
-`HTTPS_PROXY` names.
+restarted come back at moments apart. Once `ctx` is done or the node has
+stopped, it ends what the console asked, closes its side of the stream,
+so that the console sees it go and not cut off, and returns once the
+console has ended the stream, 10s later at most. gRPC dials through the
+proxy that `HTTPS_PROXY` names.
 
 A console is anything that serves `braid.inspect.v1.Console`
 ([console.proto](proto/braid/inspect/v1/console.proto)): it sends

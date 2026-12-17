@@ -45,14 +45,15 @@ type console struct {
 
 // nodeStream is a node's stream, as the console holds it.
 type nodeStream struct {
-	hello *inspectv1.Hello
-	at    time.Time // when its Hello came
-	s     grpc.BidiStreamingServer[inspectv1.FromNode, inspectv1.ToNode]
-	ended chan struct{}
-	mu    sync.Mutex
-	asked map[uint64]chan *inspectv1.FromNode // each request's frames, by ID
-	stray []*inspectv1.FromNode               // frames of no request asked
-	ids   uint64
+	hello  *inspectv1.Hello
+	at     time.Time // when its Hello came
+	s      grpc.BidiStreamingServer[inspectv1.FromNode, inspectv1.ToNode]
+	ended  chan struct{}
+	hungUp bool // the node closed its side, once ended
+	mu     sync.Mutex
+	asked  map[uint64]chan *inspectv1.FromNode // each request's frames, by ID
+	stray  []*inspectv1.FromNode               // frames of no request asked
+	ids    uint64
 }
 
 func newConsole(t *testing.T) *console {
@@ -110,6 +111,7 @@ func (c *console) Connect(s grpc.BidiStreamingServer[inspectv1.FromNode, inspect
 	for {
 		f, err := s.Recv()
 		if errors.Is(err, io.EOF) { // the node closed its side
+			ns.hungUp = true
 			return nil
 		}
 		if err != nil {
@@ -507,11 +509,25 @@ func TestConnectToReturns(t *testing.T) {
 		if dialed {
 			t.Fatal("a dial for a node that has stopped")
 		}
+		ctx, cancel = context.WithCancel(t.Context())
+		cancel()
+		done = run(ctx, c.Node("a")) // done
+		returned(done)
+		con.mu.Lock()
+		dialed = con.dials != dials
+		con.mu.Unlock()
+		if dialed {
+			t.Fatal("a dial for a ctx that is done")
+		}
 
 		con.mu.Lock()
 		con.unreachable = true
 		con.mu.Unlock()
 		c.Restart("b")
+		ctx, cancel = context.WithCancel(t.Context())
+		done = run(ctx, c.Node("b"))
+		cancel() // dialing
+		returned(done)
 		done = run(t.Context(), c.Node("b"))
 		c.Stop("b") // dialing
 		returned(done)
@@ -656,6 +672,43 @@ func TestConsoleFramesTooLarge(t *testing.T) {
 			t.Fatalf("%d processes before the large one, want 1", len(ps))
 		}
 		ended(t, next(t, lists), codes.ResourceExhausted, "a frame over")
+	})
+}
+
+// A node whose ConnectTo's ctx is done cancels each request of its
+// console's, then closes its side of the stream, which the console sees end
+// so, not cut, and ConnectTo returns once the console has ended it.
+// Guards I18.
+func TestConsoleStreamClosedOnQuit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		con := newConsole(t)
+		ctx, quit := context.WithCancel(t.Context())
+		in := inspect.New(inspect.WithLogger(quiet))
+		done := make(chan error, 1)
+		c := proctest.NewWith(t, []proctest.Option{
+			proctest.WithConfig(func(_ string, cfg *proc.Config) { cfg.Hooks = slices.Insert(cfg.Hooks, 0, in.Hooks()) }),
+			proctest.WithServices(func(n *proc.Node, _ *grpc.Server) {
+				go func() { done <- in.ConnectTo(ctx, n, con.to("test")) }()
+			}),
+		}, "a")
+		a := c.Node("a")
+		ns := con.node(t, "a")
+		got := ns.ask(t, watchFrom(&inspectv1.Position{Incarnation: a.ID().Incarnation}, inspectv1.EventKind_EVENT_KIND_EXITED))
+		quit()
+		ended(t, next(t, got), codes.Canceled, "")
+		ns.closed(t)
+		if !ns.hungUp {
+			t.Fatal("the stream was cut, not closed")
+		}
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("ConnectTo runs on")
+		}
 	})
 }
 

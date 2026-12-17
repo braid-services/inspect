@@ -57,9 +57,11 @@ type Console struct {
 }
 
 // ConnectTo serves the Inspector for node to the console c, on a stream
-// node opens (Console.Connect), until ctx is done or node has stopped, and
-// then returns nil. Whenever the stream ends otherwise, it logs why, and
-// opens another after a randomized backoff. It returns at once only the
+// node opens (Console.Connect), until ctx is done or node has stopped. It
+// then ends the requests it runs, closes its side of the stream, and
+// returns nil once the console has ended it, or closeWait later. Whenever
+// the stream ends otherwise, it logs why, and opens another after a
+// randomized backoff. It returns at once only the
 // error grpc.NewClient returns for c. node is the one Register takes, if
 // both are called, which it panics otherwise, and its Config.Hooks hold
 // in's.
@@ -110,29 +112,36 @@ func stopped(n *proc.Node) bool {
 }
 
 // connect serves one stream of the console's, until it ends: none for a
-// node that has stopped, and the node's stop ends the dial.
+// node that has stopped or a ctx done, and the node's stop or ctx ends the
+// dial. The stream outlives ctx, which ends it as the node's stop does
+// (serve).
 func (in *Inspector) connect(ctx context.Context, n *proc.Node, console inspectv1.ConsoleClient, c Console) error {
 	if stopped(n) {
 		return errNodeStopped
 	}
-	ctx, cancel := context.WithCancelCause(ctx)
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	sctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer cancel(nil)
 	opened := make(chan struct{})
 	var opening sync.WaitGroup
-	opening.Go(func() { // a node that stops ends the dial
+	opening.Go(func() { // a node that stops, or ctx, ends the dial
 		select {
 		case <-n.Stopped():
 			cancel(errNodeStopped)
+		case <-ctx.Done():
+			cancel(context.Cause(ctx))
 		case <-opened:
 		}
 	})
-	stream, err := console.Connect(ctx)
+	stream, err := console.Connect(sctx)
 	close(opened)
 	opening.Wait()
 	if err != nil {
 		return err
 	}
-	return in.serve(ctx, cancel, n, stream, c)
+	return in.serve(ctx, sctx, cancel, n, stream, c)
 }
 
 // frames is a console's stream, as the node sees it.
@@ -159,34 +168,44 @@ type tunnel struct {
 	send    sync.Mutex
 	mu      sync.Mutex
 	running map[uint64]context.CancelFunc
-	node    *proc.Node     // once it has stopped, no more requests run
-	wg      sync.WaitGroup // the Hello, requests running and refusals being sent
+	node    *proc.Node      // once it has stopped, no more requests run
+	quit    context.Context // nor once it is done: ConnectTo's
+	wg      sync.WaitGroup  // the Hello, requests running and refusals being sent
 }
 
 // serve sends the Hello, then runs each request s brings, until s fails or
 // a request's ID is one running, which cancel then ends s with; once the
-// node has stopped, it drops each request it reads. Once the node has
-// stopped and every request has ended, it closes its side of s,
-// which gRPC does after the frames it holds; it cancels s once closeWait
-// has passed since the node stopped, whatever the console and the requests
-// do. It returns once each request has ended, with the reason s ended.
-func (in *Inspector) serve(ctx context.Context, cancel context.CancelCauseFunc, n *proc.Node, s frames, c Console) error {
-	t := &tunnel{in: in, s: s, ctx: ctx, caller: c.Target, running: map[uint64]context.CancelFunc{}, node: n}
+// node has stopped, or quit is done, it drops each request it reads, and
+// quit cancels those running. Once every request has ended, it closes its
+// side of s, which gRPC does after the frames it holds; it cancels s once
+// closeWait has passed since the node stopped or quit was done, whatever
+// the console and the requests do. It returns once each request has ended,
+// with the reason s ended.
+func (in *Inspector) serve(quit, ctx context.Context, cancel context.CancelCauseFunc, n *proc.Node, s frames, c Console) error {
+	t := &tunnel{in: in, s: s, ctx: ctx, caller: c.Target, running: map[uint64]context.CancelFunc{}, node: n, quit: quit}
 	t.wg.Add(1) // CloseSend waits for the Hello too
 	var drain sync.WaitGroup
 	defer drain.Wait()
 	drain.Go(func() {
+		cause, quitting := errNodeStopped, false
 		select {
 		case <-n.Stopped():
+		case <-quit.Done():
+			cause, quitting = context.Cause(quit), true
 		case <-ctx.Done():
 			return
 		}
-		late := time.AfterFunc(closeWait, func() { cancel(errNodeStopped) })
+		late := time.AfterFunc(closeWait, func() { cancel(cause) })
 		defer late.Stop()
-		// take, which counts each request under mu, sees the node stopped
+		// take, which counts each request under mu, sees the stop or quit
 		// from here on, and counts none more.
 		t.mu.Lock()
-		t.mu.Unlock() //nolint:staticcheck // SA2001: a barrier, as above
+		if quitting { // a node's stop ends its requests itself
+			for _, cancel := range t.running {
+				cancel()
+			}
+		}
+		t.mu.Unlock()
 		t.wg.Wait()
 		t.send.Lock()
 		_ = s.CloseSend()
@@ -227,8 +246,8 @@ func ended(s frames) error {
 }
 
 // take runs the request f, or refuses it with its End, or cancels the one
-// it names. A request read once the node has stopped is dropped, as the
-// stream's end, which follows, ends it; otherwise one whose ID one running
+// it names. A request read once the node has stopped, or quit is done, is
+// dropped, as the stream's end, which follows, ends it; otherwise one whose ID one running
 // has is an error. A refusal is sent from the loop that reads: a console
 // that does not read stops the node reading.
 func (t *tunnel) take(f *inspectv1.ToNode) error {
@@ -242,7 +261,7 @@ func (t *tunnel) take(f *inspectv1.ToNode) error {
 		t.mu.Unlock()
 		return nil
 	}
-	if stopped(t.node) {
+	if stopped(t.node) || t.quit.Err() != nil {
 		t.mu.Unlock()
 		return nil
 	}

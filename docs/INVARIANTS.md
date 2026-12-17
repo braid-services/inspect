@@ -357,19 +357,24 @@ Once its node has stopped, a node runs no request it reads, whatever its
 ID. It ends each it runs, a watch after its last event, sends the last
 frame of each, then closes its side of the stream, and sends nothing
 more. If the stream has not ended 10s after the node stopped, the node
-ends it, whatever its requests are doing.
+ends it, whatever its requests are doing. Once `ConnectTo`'s ctx is done,
+it does the same, but cancels each request it runs: the console sees the
+stream closed, not cut.
 
 - **Enforced by:** `take`, which drops a request read once the node has
-  stopped before it judges a running ID a duplicate, a cancel still
-  ending the request it names; `serve`'s drain, which waits for the
+  stopped or the ctx is done before it judges a running ID a duplicate,
+  a cancel still ending the request it names; `serve`'s drain, which
+  cancels the requests running once the ctx is done, waits for the
   Hello, requests running and refusals being sent, past a barrier on the
   lock `take` counts them under, then closes its side under the send
   lock, which gRPC does after the frames it holds, its timer started as
-  the node stopped
+  the node stopped or the ctx ended; `connect`, which opens the stream on
+  a context the ctx does not end
 - **Builds on:** I07; proc's I40 (Stopped closes once the first Stop has
   returned)
-- **Guards:** TestConsoleStreamEndsWithNode, TestTunnelEndsOnceNodeStopped,
-  TestTunnelHelloBounds, TestTunnelOnceNodeStopped, FuzzTunnel
+- **Guards:** TestConsoleStreamClosedOnQuit, TestConsoleStreamEndsWithNode,
+  TestTunnelEndsOnceNodeStopped, TestTunnelHelloBounds,
+  TestTunnelOnceNodeStopped, TestTunnelOnceQuit, FuzzTunnel
 - **FuzzTunnel:** Closed
 - **Broken on purpose:** `closeEarly`, the side closed before the
   requests end: TestConsoleStreamEndsWithNode, and
@@ -388,7 +393,12 @@ ends it, whatever its requests are doing.
   (Closed). `deadlineAfterClose`, the 10s counted from the close, which
   a request stuck sending never lets come: TestTunnelEndsOnceNodeStopped.
   `duplicateWhileClosing`, the ID looked at before the stop:
-  TestTunnelOnceNodeStopped.
+  TestTunnelOnceNodeStopped. `quitCuts`, the stream opened on the ctx,
+  which cuts it as the ctx ends: TestConsoleStreamClosedOnQuit.
+  `quitUnheard`, the drain blind to the ctx: TestConsoleStreamClosedOnQuit,
+  TestTunnelOnceQuit. `takenOnceQuit`, a request read once the ctx is done
+  run: TestTunnelOnceQuit, which hangs. `quitLeavesRequests`, the requests running left
+  to run: TestConsoleStreamClosedOnQuit, TestTunnelOnceQuit.
 
 ## I19 A node connects again after a randomized wait, until told to stop
 
@@ -396,13 +406,13 @@ Whenever its stream ends while its ctx is live and its node runs,
 `ConnectTo` connects again after a wait drawn at random below a ceiling:
 2s, doubled after each stream up to 2 minutes, and 2s again after a
 stream that lasted 2 minutes. It returns nil once its ctx is done or its
-node has stopped, whether waiting, dialing or connected, and logs no
-failure for a stream it ends so. A node that has stopped opens no
-stream.
+node has stopped, whether waiting, dialing or connected, connected once
+the stream has ended (I18), and logs no failure for a stream it ends so.
+A node that has stopped, or a ctx done, opens no stream.
 
 - **Enforced by:** `ConnectTo`'s loop and `jitter`; `connect`, which
-  dials for no node that has stopped, and whose dial the node's stop
-  ends
+  dials for no node that has stopped nor a ctx done, and whose dial the
+  node's stop or the ctx ends
 - **Guards:** TestConnectToReturns, TestNodesReconnectSpreadOut,
   TestReconnectBackoff
 - **Broken on purpose:** `lockstepReconnect`, waits drawn in whole
@@ -411,8 +421,9 @@ stream.
   `backoffNotReset`, never reset: and `resetBoundary`, not reset after a
   stream of 2 minutes exactly: each failed TestReconnectBackoff.
   `waitPastStop`, the wait blind to the node stopping: and
-  `dialPastStop`, the dial blind to it: and `stoppedNodeDials`, a
-  stopped node dialing: each failed TestConnectToReturns.
+  `dialPastStop`, the dial blind to it: and `dialPastQuit`, blind to the
+  ctx: and `stoppedNodeDials`, a stopped node dialing: and `doneDials`, a
+  ctx done dialing: each failed TestConnectToReturns.
 
 ## I20 A list is whole, or ends with an error
 

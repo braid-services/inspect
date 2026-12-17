@@ -77,8 +77,13 @@ streams, never through one.
   holds, where cancelling the stream would lose them. The console then
   ends the stream; if it has not ended 10s after the node stopped, the
   node ends it, whatever its requests are doing, such as one stuck
-  sending to a console that reads nothing. A node that stops while it
-  dials ends the dial, and one that has stopped opens no stream.
+  sending to a console that reads nothing. `ConnectTo`'s ctx ending does
+  the same, but cancels the requests running: the stream is opened on a
+  context that outlives ctx, so that a program that lets go of its
+  console, on a signal say, closes its side too, and a console tells it
+  from a node that died or was cut off, whose stream breaks. A node that
+  stops, or a ctx that ends, while it dials ends the dial, and a node
+  that has stopped, or a ctx done, opens no stream.
 - **Connecting again** (I19). A node whose stream ends connects again
   after a wait drawn at random below a ceiling: 2s, doubling with each
   stream that ends up to 2 minutes, and 2s again after one that lasted 2
