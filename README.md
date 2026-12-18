@@ -85,10 +85,14 @@ its `Hello` and the answers to what the console asks. When its stream
 ends, it connects again after a wait drawn at random below a ceiling,
 2s at first and doubling up to 2 minutes, so nodes whose console
 restarted come back at moments apart. Once `ctx` is done or the node has
-stopped, it ends what the console asked, closes its side of the stream,
-so that the console sees it go and not cut off, and returns once the
-console has ended the stream, 10s later at most. gRPC dials through the
-proxy that `HTTPS_PROXY` names.
+stopped, it tells the console it leaves (`Leave`), ends what the console
+asked, closes its side of the stream, so that the console sees it go and
+not cut off, and returns once the console has ended the stream and
+answered the `Leave`, 10s later at most. A console still reading what the
+node sent may see the stream cut before it reaches the close: it was told
+of the cut by `Leave`, and the `Hello` says that the node calls it, so a
+stream cut with no `Leave` is one whose node died or was cut off. gRPC dials through the proxy that `HTTPS_PROXY`
+names.
 
 A console is anything that serves `braid.inspect.v1.Console`
 ([console.proto](proto/braid/inspect/v1/console.proto)): it sends

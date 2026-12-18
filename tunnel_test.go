@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
 	"braid.services/inspect"
@@ -41,6 +42,7 @@ type console struct {
 	refusing    bool
 	unreachable bool
 	dials       int
+	left        []*inspectv1.Hello // of each Leave
 }
 
 // nodeStream is a node's stream, as the console holds it.
@@ -124,6 +126,28 @@ func (c *console) Connect(s grpc.BidiStreamingServer[inspectv1.FromNode, inspect
 			ns.stray = append(ns.stray, f)
 		}
 		ns.mu.Unlock()
+	}
+}
+
+func (c *console) Leave(_ context.Context, r *inspectv1.LeaveRequest) (*inspectv1.LeaveResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.left = append(c.left, r.GetHello())
+	return &inspectv1.LeaveResponse{}, nil
+}
+
+// leaves is the Hello of each Leave the console was told of.
+func (c *console) leaves() []*inspectv1.Hello {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.left)
+}
+
+// leftOnce checks that the console was told once that the node of ns leaves.
+func (c *console) leftOnce(t *testing.T, ns *nodeStream) {
+	t.Helper()
+	if left := c.leaves(); len(left) != 1 || !proto.Equal(left[0], ns.hello) || !ns.hello.GetLeaves() {
+		t.Fatalf("the node said %v, and left with %v", ns.hello, left)
 	}
 }
 
@@ -295,7 +319,8 @@ func TestConsoleWatchResumesAcrossReconnect(t *testing.T) {
 		con := newConsole(t)
 		c := connected(t, con, nil, "a", "b", "c")
 		b := c.Node("b")
-		got := con.node(t, "b").ask(t, watchFrom(&inspectv1.Position{Incarnation: b.ID().Incarnation}))
+		first := con.node(t, "b")
+		got := first.ask(t, watchFrom(&inspectv1.Position{Incarnation: b.ID().Incarnation}))
 		spawn(t, b, 2)
 		seen := watched(t, got, 2)
 		con.restart()
@@ -305,6 +330,12 @@ func TestConsoleWatchResumesAcrossReconnect(t *testing.T) {
 		spawn(t, b, 1)
 		if seen = append(seen, watched(t, got, 4)...); !slices.Equal(seen, []string{"#1", "#2", "#3", "#4", "#5", "#6"}) {
 			t.Fatalf("%v", seen)
+		}
+		if left := con.leaves(); len(left) != 0 {
+			t.Fatalf("streams that broke left with %v", left)
+		}
+		if again := con.node(t, "b").hello; again.GetStream() == first.hello.GetStream() {
+			t.Fatalf("two streams of a node are both %d", again.GetStream())
 		}
 	})
 }
@@ -701,6 +732,7 @@ func TestConsoleStreamClosedOnQuit(t *testing.T) {
 			t.Fatal("the stream was cut, not closed")
 		}
 		synctest.Wait()
+		con.leftOnce(t, ns)
 		select {
 		case err := <-done:
 			if err != nil {
@@ -729,5 +761,7 @@ func TestConsoleStreamEndsWithNode(t *testing.T) {
 		}
 		ended(t, next(t, got), codes.Unavailable, "node stopped")
 		ns.closed(t)
+		synctest.Wait()
+		con.leftOnce(t, ns)
 	})
 }

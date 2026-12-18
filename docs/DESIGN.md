@@ -81,7 +81,21 @@ streams, never through one.
   the same, but cancels the requests running: the stream is opened on a
   context that outlives ctx, so that a program that lets go of its
   console, on a signal say, closes its side too, and a console tells it
-  from a node that died or was cut off, whose stream breaks. A node that
+  from a node that died or was cut off, whose stream breaks. The close
+  follows the frames sent before it, so a console behind on them sees the
+  stream cut 10s on before it reaches the close. So as it begins to end
+  the stream, once its Hello is sent, the node calls the console's
+  `Leave`, a call of its own that waits for no frame of the stream, with
+  that Hello, which says that the node does: a stream cut with no `Leave`
+  before it is one whose node died. The Hello names the stream too, by a
+  number the node draws for it, so the `Leave` of one stream is not taken
+  for another's. A node that has seen its stream cut tells nothing, and one
+  whose `Leave` goes out as the stream is cut tells the truth: it stops. A
+  console that does not know `Leave` changes nothing, and the node waits
+  10s at most from its stop for the answer, and not at all once the
+  console has closed the stream with OK: one that ends it with another
+  status, the node cannot tell from a broken line, which the `Leave` may
+  outlive. A node that
   stops, or a ctx that ends, while it dials ends the dial, and a node
   that has stopped, or a ctx done, opens no stream.
 - **Connecting again** (I19). A node whose stream ends connects again

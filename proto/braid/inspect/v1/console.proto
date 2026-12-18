@@ -20,7 +20,24 @@ option go_package = "braid.services/inspect/proto/braid/inspect/v1;inspectv1";
 // or the node does once 10s have passed since it stopped.
 service Console {
   rpc Connect(stream FromNode) returns (stream ToNode);
+  // Leave tells the console that the node of a stream stops, or lets go of
+  // the console, and so ends the stream: closed, or cut 10s after. The node
+  // calls it as it begins to end the stream, if its Hello was sent and the
+  // stream not cut, and waits 10s at most for the answer, or until the
+  // console closes the stream with OK. A console may thus tell a cut it was
+  // told of from one of a node that died, which says nothing, though the
+  // close waits behind frames the console has yet to read. A Leave may come
+  // before the console has read the Hello it names, of a stream just opened.
+  rpc Leave(LeaveRequest) returns (LeaveResponse);
 }
+
+// LeaveRequest names the stream whose node leaves by the Hello the node
+// sent on it.
+message LeaveRequest {
+  Hello hello = 1;
+}
+
+message LeaveResponse {}
 
 // ToNode is a request from the console, or a request's cancel.
 message ToNode {
@@ -78,6 +95,14 @@ message Hello {
   NodeID node = 1;
   string cluster = 2;
   Server server = 3;
+  // Whether the node calls Leave before it ends the stream as it stops or
+  // lets go of the console: a stream of one that does, cut with no Leave, is
+  // one whose node died or was cut off.
+  bool leaves = 4;
+  // A number the node draws at random for the stream, which a Leave names
+  // with the rest of the Hello: the Leave of one stream of a node is not
+  // taken for another's.
+  uint64 stream = 5;
 }
 
 // End is how a request ended, as the Inspector's RPC would have: a gRPC

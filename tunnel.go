@@ -141,14 +141,27 @@ func (in *Inspector) connect(ctx context.Context, n *proc.Node, console inspectv
 	if err != nil {
 		return err
 	}
-	return in.serve(ctx, sctx, cancel, n, stream, c)
+	return in.serve(ctx, sctx, cancel, n, leaving{stream, console}, c)
 }
 
-// frames is a console's stream, as the node sees it.
+// frames is a console's stream, as the node sees it, and the console's
+// Leave of it.
 type frames interface {
 	Send(*inspectv1.FromNode) error
 	CloseSend() error
 	Recv() (*inspectv1.ToNode, error)
+	Leave(context.Context, *inspectv1.LeaveRequest) error
+}
+
+// leaving is a console's stream, with its console's Leave.
+type leaving struct {
+	grpc.BidiStreamingClient[inspectv1.FromNode, inspectv1.ToNode]
+	console inspectv1.ConsoleClient
+}
+
+func (l leaving) Leave(ctx context.Context, r *inspectv1.LeaveRequest) error {
+	_, err := l.console.Leave(ctx, r)
+	return err
 }
 
 // consoleCaller is the context key of the caller a console names.
@@ -176,14 +189,18 @@ type tunnel struct {
 // serve sends the Hello, then runs each request s brings, until s fails or
 // a request's ID is one running, which cancel then ends s with; once the
 // node has stopped, or quit is done, it drops each request it reads, and
-// quit cancels those running. Once every request has ended, it closes its
-// side of s, which gRPC does after the frames it holds; it cancels s once
-// closeWait has passed since the node stopped or quit was done, whatever
-// the console and the requests do. It returns once each request has ended,
-// with the reason s ended.
+// quit cancels those running. It then tells the console that the node
+// leaves, if the Hello was sent, and once every request has ended, it
+// closes its side of s, which gRPC does after the frames it holds; it
+// cancels s once closeWait has passed since the node stopped or quit was
+// done, whatever the console and the requests do. It returns once each
+// request has ended, and the console has answered the Leave, closed s with
+// OK, or closeWait has passed, with the reason s ended.
 func (in *Inspector) serve(quit, ctx context.Context, cancel context.CancelCauseFunc, n *proc.Node, s frames, c Console) error {
 	t := &tunnel{in: in, s: s, ctx: ctx, caller: c.Target, running: map[uint64]context.CancelFunc{}, node: n, quit: quit}
-	t.wg.Add(1) // CloseSend waits for the Hello too
+	hello := &inspectv1.Hello{Node: nodeIDTo(n.ID()), Cluster: text(c.Cluster), Server: in.server(), Leaves: true, Stream: rand.Uint64()}
+	t.wg.Add(1)                   // CloseSend waits for the Hello too
+	greeted := make(chan bool, 1) // whether the Hello was sent
 	var drain sync.WaitGroup
 	defer drain.Wait()
 	drain.Go(func() {
@@ -195,8 +212,19 @@ func (in *Inspector) serve(quit, ctx context.Context, cancel context.CancelCause
 		case <-ctx.Done():
 			return
 		}
+		lctx, stop := context.WithTimeout(context.WithoutCancel(quit), closeWait)
+		drain.Go(func() {
+			defer stop()
+			if !<-greeted || ctx.Err() != nil { // one the console knows nothing of, or a cut it would read as a stop
+				return
+			}
+			err := s.Leave(lctx, &inspectv1.LeaveRequest{Hello: hello})
+			if err != nil && status.Code(err) != codes.Unimplemented && !errors.Is(lctx.Err(), context.Canceled) {
+				in.log.LogAttrs(lctx, slog.LevelWarn, "inspect: the console was not told the node leaves",
+					slog.String("console", c.Target), slog.String("error", err.Error()))
+			}
+		})
 		late := time.AfterFunc(closeWait, func() { cancel(cause) })
-		defer late.Stop()
 		// take, which counts each request under mu, sees the stop or quit
 		// from here on, and counts none more.
 		t.mu.Lock()
@@ -211,9 +239,12 @@ func (in *Inspector) serve(quit, ctx context.Context, cancel context.CancelCause
 		_ = s.CloseSend()
 		t.send.Unlock()
 		<-ctx.Done()
+		if late.Stop() && errors.Is(context.Cause(ctx), io.EOF) {
+			stop() // the console closed the stream: the Leave is moot
+		}
 	})
-	hello := &inspectv1.Hello{Node: nodeIDTo(n.ID()), Cluster: text(c.Cluster), Server: in.server()}
 	err := t.sendFrame(0, &inspectv1.FromNode{Answer: &inspectv1.FromNode_Hello{Hello: hello}})
+	greeted <- err == nil
 	t.wg.Done()
 	if err != nil {
 		if errors.Is(err, io.EOF) {

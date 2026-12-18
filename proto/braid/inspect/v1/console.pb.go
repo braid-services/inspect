@@ -24,6 +24,88 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// LeaveRequest names the stream whose node leaves by the Hello the node
+// sent on it.
+type LeaveRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hello         *Hello                 `protobuf:"bytes,1,opt,name=hello,proto3" json:"hello,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LeaveRequest) Reset() {
+	*x = LeaveRequest{}
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeaveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeaveRequest) ProtoMessage() {}
+
+func (x *LeaveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeaveRequest.ProtoReflect.Descriptor instead.
+func (*LeaveRequest) Descriptor() ([]byte, []int) {
+	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *LeaveRequest) GetHello() *Hello {
+	if x != nil {
+		return x.Hello
+	}
+	return nil
+}
+
+type LeaveResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LeaveResponse) Reset() {
+	*x = LeaveResponse{}
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LeaveResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LeaveResponse) ProtoMessage() {}
+
+func (x *LeaveResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LeaveResponse.ProtoReflect.Descriptor instead.
+func (*LeaveResponse) Descriptor() ([]byte, []int) {
+	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{1}
+}
+
 // ToNode is a request from the console, or a request's cancel.
 type ToNode struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -54,7 +136,7 @@ type ToNode struct {
 
 func (x *ToNode) Reset() {
 	*x = ToNode{}
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[0]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -66,7 +148,7 @@ func (x *ToNode) String() string {
 func (*ToNode) ProtoMessage() {}
 
 func (x *ToNode) ProtoReflect() protoreflect.Message {
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[0]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79,7 +161,7 @@ func (x *ToNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToNode.ProtoReflect.Descriptor instead.
 func (*ToNode) Descriptor() ([]byte, []int) {
-	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{0}
+	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ToNode) GetId() uint64 {
@@ -253,7 +335,7 @@ type Cancel struct {
 
 func (x *Cancel) Reset() {
 	*x = Cancel{}
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[1]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -265,7 +347,7 @@ func (x *Cancel) String() string {
 func (*Cancel) ProtoMessage() {}
 
 func (x *Cancel) ProtoReflect() protoreflect.Message {
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[1]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -278,7 +360,7 @@ func (x *Cancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cancel.ProtoReflect.Descriptor instead.
 func (*Cancel) Descriptor() ([]byte, []int) {
-	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{1}
+	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{3}
 }
 
 // FromNode is the node's Hello, or a frame of a request: its answer, a
@@ -309,7 +391,7 @@ type FromNode struct {
 
 func (x *FromNode) Reset() {
 	*x = FromNode{}
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[2]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -321,7 +403,7 @@ func (x *FromNode) String() string {
 func (*FromNode) ProtoMessage() {}
 
 func (x *FromNode) ProtoReflect() protoreflect.Message {
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[2]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -334,7 +416,7 @@ func (x *FromNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FromNode.ProtoReflect.Descriptor instead.
 func (*FromNode) Descriptor() ([]byte, []int) {
-	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{2}
+	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *FromNode) GetId() uint64 {
@@ -507,17 +589,25 @@ func (*FromNode_Query) isFromNode_Answer() {}
 
 // Hello names the node, the cluster it says it is of, and what it serves.
 type Hello struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Node          *NodeID                `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"`
-	Cluster       string                 `protobuf:"bytes,2,opt,name=cluster,proto3" json:"cluster,omitempty"`
-	Server        *Server                `protobuf:"bytes,3,opt,name=server,proto3" json:"server,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Node    *NodeID                `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"`
+	Cluster string                 `protobuf:"bytes,2,opt,name=cluster,proto3" json:"cluster,omitempty"`
+	Server  *Server                `protobuf:"bytes,3,opt,name=server,proto3" json:"server,omitempty"`
+	// Whether the node calls Leave before it ends the stream as it stops or
+	// lets go of the console: a stream of one that does, cut with no Leave, is
+	// one whose node died or was cut off.
+	Leaves bool `protobuf:"varint,4,opt,name=leaves,proto3" json:"leaves,omitempty"`
+	// A number the node draws at random for the stream, which a Leave names
+	// with the rest of the Hello: the Leave of one stream of a node is not
+	// taken for another's.
+	Stream        uint64 `protobuf:"varint,5,opt,name=stream,proto3" json:"stream,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[3]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -529,7 +619,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[3]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -542,7 +632,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{3}
+	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Hello) GetNode() *NodeID {
@@ -566,6 +656,20 @@ func (x *Hello) GetServer() *Server {
 	return nil
 }
 
+func (x *Hello) GetLeaves() bool {
+	if x != nil {
+		return x.Leaves
+	}
+	return false
+}
+
+func (x *Hello) GetStream() uint64 {
+	if x != nil {
+		return x.Stream
+	}
+	return 0
+}
+
 // End is how a request ended, as the Inspector's RPC would have: a gRPC
 // status code and its message. A list and a watch end with one, the list's
 // OK once it is whole; any request that fails ends with one; one the node
@@ -581,7 +685,7 @@ type End struct {
 
 func (x *End) Reset() {
 	*x = End{}
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[4]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -593,7 +697,7 @@ func (x *End) String() string {
 func (*End) ProtoMessage() {}
 
 func (x *End) ProtoReflect() protoreflect.Message {
-	mi := &file_braid_inspect_v1_console_proto_msgTypes[4]
+	mi := &file_braid_inspect_v1_console_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -606,7 +710,7 @@ func (x *End) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use End.ProtoReflect.Descriptor instead.
 func (*End) Descriptor() ([]byte, []int) {
-	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{4}
+	return file_braid_inspect_v1_console_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *End) GetCode() uint32 {
@@ -627,7 +731,10 @@ var File_braid_inspect_v1_console_proto protoreflect.FileDescriptor
 
 const file_braid_inspect_v1_console_proto_rawDesc = "" +
 	"\n" +
-	"\x1ebraid/inspect/v1/console.proto\x12\x10braid.inspect.v1\x1a\x1ebraid/inspect/v1/inspect.proto\"\xd6\x04\n" +
+	"\x1ebraid/inspect/v1/console.proto\x12\x10braid.inspect.v1\x1a\x1ebraid/inspect/v1/inspect.proto\"=\n" +
+	"\fLeaveRequest\x12-\n" +
+	"\x05hello\x18\x01 \x01(\v2\x17.braid.inspect.v1.HelloR\x05hello\"\x0f\n" +
+	"\rLeaveResponse\"\xd6\x04\n" +
 	"\x06ToNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x16\n" +
 	"\x06caller\x18\x02 \x01(\tR\x06caller\x12=\n" +
@@ -658,16 +765,19 @@ const file_braid_inspect_v1_console_proto_rawDesc = "" +
 	"\x03end\x18\n" +
 	" \x01(\v2\x15.braid.inspect.v1.EndH\x00R\x03end\x127\n" +
 	"\x05query\x18\v \x01(\v2\x1f.braid.inspect.v1.QueryResponseH\x00R\x05queryB\b\n" +
-	"\x06answer\"\x81\x01\n" +
+	"\x06answer\"\xb1\x01\n" +
 	"\x05Hello\x12,\n" +
 	"\x04node\x18\x01 \x01(\v2\x18.braid.inspect.v1.NodeIDR\x04node\x12\x18\n" +
 	"\acluster\x18\x02 \x01(\tR\acluster\x120\n" +
-	"\x06server\x18\x03 \x01(\v2\x18.braid.inspect.v1.ServerR\x06server\"3\n" +
+	"\x06server\x18\x03 \x01(\v2\x18.braid.inspect.v1.ServerR\x06server\x12\x16\n" +
+	"\x06leaves\x18\x04 \x01(\bR\x06leaves\x12\x16\n" +
+	"\x06stream\x18\x05 \x01(\x04R\x06stream\"3\n" +
 	"\x03End\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage2N\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage2\x98\x01\n" +
 	"\aConsole\x12C\n" +
-	"\aConnect\x12\x1a.braid.inspect.v1.FromNode\x1a\x18.braid.inspect.v1.ToNode(\x010\x01B9Z7braid.services/inspect/proto/braid/inspect/v1;inspectv1b\x06proto3"
+	"\aConnect\x12\x1a.braid.inspect.v1.FromNode\x1a\x18.braid.inspect.v1.ToNode(\x010\x01\x12H\n" +
+	"\x05Leave\x12\x1e.braid.inspect.v1.LeaveRequest\x1a\x1f.braid.inspect.v1.LeaveResponseB9Z7braid.services/inspect/proto/braid/inspect/v1;inspectv1b\x06proto3"
 
 var (
 	file_braid_inspect_v1_console_proto_rawDescOnce sync.Once
@@ -681,61 +791,66 @@ func file_braid_inspect_v1_console_proto_rawDescGZIP() []byte {
 	return file_braid_inspect_v1_console_proto_rawDescData
 }
 
-var file_braid_inspect_v1_console_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_braid_inspect_v1_console_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_braid_inspect_v1_console_proto_goTypes = []any{
-	(*ToNode)(nil),                // 0: braid.inspect.v1.ToNode
-	(*Cancel)(nil),                // 1: braid.inspect.v1.Cancel
-	(*FromNode)(nil),              // 2: braid.inspect.v1.FromNode
-	(*Hello)(nil),                 // 3: braid.inspect.v1.Hello
-	(*End)(nil),                   // 4: braid.inspect.v1.End
-	(*GetNodeRequest)(nil),        // 5: braid.inspect.v1.GetNodeRequest
-	(*ListProcessesRequest)(nil),  // 6: braid.inspect.v1.ListProcessesRequest
-	(*GetProcessRequest)(nil),     // 7: braid.inspect.v1.GetProcessRequest
-	(*SendRequest)(nil),           // 8: braid.inspect.v1.SendRequest
-	(*CallRequest)(nil),           // 9: braid.inspect.v1.CallRequest
-	(*ExitRequest)(nil),           // 10: braid.inspect.v1.ExitRequest
-	(*WatchRequest)(nil),          // 11: braid.inspect.v1.WatchRequest
-	(*QueryRequest)(nil),          // 12: braid.inspect.v1.QueryRequest
-	(*GetNodeResponse)(nil),       // 13: braid.inspect.v1.GetNodeResponse
-	(*ListProcessesResponse)(nil), // 14: braid.inspect.v1.ListProcessesResponse
-	(*GetProcessResponse)(nil),    // 15: braid.inspect.v1.GetProcessResponse
-	(*SendResponse)(nil),          // 16: braid.inspect.v1.SendResponse
-	(*CallResponse)(nil),          // 17: braid.inspect.v1.CallResponse
-	(*ExitResponse)(nil),          // 18: braid.inspect.v1.ExitResponse
-	(*WatchResponse)(nil),         // 19: braid.inspect.v1.WatchResponse
-	(*QueryResponse)(nil),         // 20: braid.inspect.v1.QueryResponse
-	(*NodeID)(nil),                // 21: braid.inspect.v1.NodeID
-	(*Server)(nil),                // 22: braid.inspect.v1.Server
+	(*LeaveRequest)(nil),          // 0: braid.inspect.v1.LeaveRequest
+	(*LeaveResponse)(nil),         // 1: braid.inspect.v1.LeaveResponse
+	(*ToNode)(nil),                // 2: braid.inspect.v1.ToNode
+	(*Cancel)(nil),                // 3: braid.inspect.v1.Cancel
+	(*FromNode)(nil),              // 4: braid.inspect.v1.FromNode
+	(*Hello)(nil),                 // 5: braid.inspect.v1.Hello
+	(*End)(nil),                   // 6: braid.inspect.v1.End
+	(*GetNodeRequest)(nil),        // 7: braid.inspect.v1.GetNodeRequest
+	(*ListProcessesRequest)(nil),  // 8: braid.inspect.v1.ListProcessesRequest
+	(*GetProcessRequest)(nil),     // 9: braid.inspect.v1.GetProcessRequest
+	(*SendRequest)(nil),           // 10: braid.inspect.v1.SendRequest
+	(*CallRequest)(nil),           // 11: braid.inspect.v1.CallRequest
+	(*ExitRequest)(nil),           // 12: braid.inspect.v1.ExitRequest
+	(*WatchRequest)(nil),          // 13: braid.inspect.v1.WatchRequest
+	(*QueryRequest)(nil),          // 14: braid.inspect.v1.QueryRequest
+	(*GetNodeResponse)(nil),       // 15: braid.inspect.v1.GetNodeResponse
+	(*ListProcessesResponse)(nil), // 16: braid.inspect.v1.ListProcessesResponse
+	(*GetProcessResponse)(nil),    // 17: braid.inspect.v1.GetProcessResponse
+	(*SendResponse)(nil),          // 18: braid.inspect.v1.SendResponse
+	(*CallResponse)(nil),          // 19: braid.inspect.v1.CallResponse
+	(*ExitResponse)(nil),          // 20: braid.inspect.v1.ExitResponse
+	(*WatchResponse)(nil),         // 21: braid.inspect.v1.WatchResponse
+	(*QueryResponse)(nil),         // 22: braid.inspect.v1.QueryResponse
+	(*NodeID)(nil),                // 23: braid.inspect.v1.NodeID
+	(*Server)(nil),                // 24: braid.inspect.v1.Server
 }
 var file_braid_inspect_v1_console_proto_depIdxs = []int32{
-	5,  // 0: braid.inspect.v1.ToNode.get_node:type_name -> braid.inspect.v1.GetNodeRequest
-	6,  // 1: braid.inspect.v1.ToNode.list_processes:type_name -> braid.inspect.v1.ListProcessesRequest
-	7,  // 2: braid.inspect.v1.ToNode.get_process:type_name -> braid.inspect.v1.GetProcessRequest
-	8,  // 3: braid.inspect.v1.ToNode.send:type_name -> braid.inspect.v1.SendRequest
-	9,  // 4: braid.inspect.v1.ToNode.call:type_name -> braid.inspect.v1.CallRequest
-	10, // 5: braid.inspect.v1.ToNode.exit:type_name -> braid.inspect.v1.ExitRequest
-	11, // 6: braid.inspect.v1.ToNode.watch:type_name -> braid.inspect.v1.WatchRequest
-	1,  // 7: braid.inspect.v1.ToNode.cancel:type_name -> braid.inspect.v1.Cancel
-	12, // 8: braid.inspect.v1.ToNode.query:type_name -> braid.inspect.v1.QueryRequest
-	3,  // 9: braid.inspect.v1.FromNode.hello:type_name -> braid.inspect.v1.Hello
-	13, // 10: braid.inspect.v1.FromNode.get_node:type_name -> braid.inspect.v1.GetNodeResponse
-	14, // 11: braid.inspect.v1.FromNode.list_processes:type_name -> braid.inspect.v1.ListProcessesResponse
-	15, // 12: braid.inspect.v1.FromNode.get_process:type_name -> braid.inspect.v1.GetProcessResponse
-	16, // 13: braid.inspect.v1.FromNode.send:type_name -> braid.inspect.v1.SendResponse
-	17, // 14: braid.inspect.v1.FromNode.call:type_name -> braid.inspect.v1.CallResponse
-	18, // 15: braid.inspect.v1.FromNode.exit:type_name -> braid.inspect.v1.ExitResponse
-	19, // 16: braid.inspect.v1.FromNode.watch:type_name -> braid.inspect.v1.WatchResponse
-	4,  // 17: braid.inspect.v1.FromNode.end:type_name -> braid.inspect.v1.End
-	20, // 18: braid.inspect.v1.FromNode.query:type_name -> braid.inspect.v1.QueryResponse
-	21, // 19: braid.inspect.v1.Hello.node:type_name -> braid.inspect.v1.NodeID
-	22, // 20: braid.inspect.v1.Hello.server:type_name -> braid.inspect.v1.Server
-	2,  // 21: braid.inspect.v1.Console.Connect:input_type -> braid.inspect.v1.FromNode
-	0,  // 22: braid.inspect.v1.Console.Connect:output_type -> braid.inspect.v1.ToNode
-	22, // [22:23] is the sub-list for method output_type
-	21, // [21:22] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	5,  // 0: braid.inspect.v1.LeaveRequest.hello:type_name -> braid.inspect.v1.Hello
+	7,  // 1: braid.inspect.v1.ToNode.get_node:type_name -> braid.inspect.v1.GetNodeRequest
+	8,  // 2: braid.inspect.v1.ToNode.list_processes:type_name -> braid.inspect.v1.ListProcessesRequest
+	9,  // 3: braid.inspect.v1.ToNode.get_process:type_name -> braid.inspect.v1.GetProcessRequest
+	10, // 4: braid.inspect.v1.ToNode.send:type_name -> braid.inspect.v1.SendRequest
+	11, // 5: braid.inspect.v1.ToNode.call:type_name -> braid.inspect.v1.CallRequest
+	12, // 6: braid.inspect.v1.ToNode.exit:type_name -> braid.inspect.v1.ExitRequest
+	13, // 7: braid.inspect.v1.ToNode.watch:type_name -> braid.inspect.v1.WatchRequest
+	3,  // 8: braid.inspect.v1.ToNode.cancel:type_name -> braid.inspect.v1.Cancel
+	14, // 9: braid.inspect.v1.ToNode.query:type_name -> braid.inspect.v1.QueryRequest
+	5,  // 10: braid.inspect.v1.FromNode.hello:type_name -> braid.inspect.v1.Hello
+	15, // 11: braid.inspect.v1.FromNode.get_node:type_name -> braid.inspect.v1.GetNodeResponse
+	16, // 12: braid.inspect.v1.FromNode.list_processes:type_name -> braid.inspect.v1.ListProcessesResponse
+	17, // 13: braid.inspect.v1.FromNode.get_process:type_name -> braid.inspect.v1.GetProcessResponse
+	18, // 14: braid.inspect.v1.FromNode.send:type_name -> braid.inspect.v1.SendResponse
+	19, // 15: braid.inspect.v1.FromNode.call:type_name -> braid.inspect.v1.CallResponse
+	20, // 16: braid.inspect.v1.FromNode.exit:type_name -> braid.inspect.v1.ExitResponse
+	21, // 17: braid.inspect.v1.FromNode.watch:type_name -> braid.inspect.v1.WatchResponse
+	6,  // 18: braid.inspect.v1.FromNode.end:type_name -> braid.inspect.v1.End
+	22, // 19: braid.inspect.v1.FromNode.query:type_name -> braid.inspect.v1.QueryResponse
+	23, // 20: braid.inspect.v1.Hello.node:type_name -> braid.inspect.v1.NodeID
+	24, // 21: braid.inspect.v1.Hello.server:type_name -> braid.inspect.v1.Server
+	4,  // 22: braid.inspect.v1.Console.Connect:input_type -> braid.inspect.v1.FromNode
+	0,  // 23: braid.inspect.v1.Console.Leave:input_type -> braid.inspect.v1.LeaveRequest
+	2,  // 24: braid.inspect.v1.Console.Connect:output_type -> braid.inspect.v1.ToNode
+	1,  // 25: braid.inspect.v1.Console.Leave:output_type -> braid.inspect.v1.LeaveResponse
+	24, // [24:26] is the sub-list for method output_type
+	22, // [22:24] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_braid_inspect_v1_console_proto_init() }
@@ -744,7 +859,7 @@ func file_braid_inspect_v1_console_proto_init() {
 		return
 	}
 	file_braid_inspect_v1_inspect_proto_init()
-	file_braid_inspect_v1_console_proto_msgTypes[0].OneofWrappers = []any{
+	file_braid_inspect_v1_console_proto_msgTypes[2].OneofWrappers = []any{
 		(*ToNode_GetNode)(nil),
 		(*ToNode_ListProcesses)(nil),
 		(*ToNode_GetProcess)(nil),
@@ -755,7 +870,7 @@ func file_braid_inspect_v1_console_proto_init() {
 		(*ToNode_Cancel)(nil),
 		(*ToNode_Query)(nil),
 	}
-	file_braid_inspect_v1_console_proto_msgTypes[2].OneofWrappers = []any{
+	file_braid_inspect_v1_console_proto_msgTypes[4].OneofWrappers = []any{
 		(*FromNode_Hello)(nil),
 		(*FromNode_GetNode)(nil),
 		(*FromNode_ListProcesses)(nil),
@@ -773,7 +888,7 @@ func file_braid_inspect_v1_console_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_braid_inspect_v1_console_proto_rawDesc), len(file_braid_inspect_v1_console_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

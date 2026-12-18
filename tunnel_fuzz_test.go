@@ -28,7 +28,8 @@ import (
 // node each frame pushed, and io.EOF once push is closed; Send keeps each
 // frame the node sends, failing one that does not encode, as gRPC would,
 // and one sent after CloseSend, which it keeps too. What the node reads
-// and what it sends go in one log, in order.
+// and what it sends go in one log, in order, with each Leave of the node's,
+// which then returns what leave does, if set.
 type consoleStream struct {
 	ctx    context.Context
 	push   chan *inspectv1.ToNode
@@ -38,14 +39,17 @@ type consoleStream struct {
 	// While holding, each Send waits for release, or for ctx to end.
 	holding atomic.Bool
 	release chan struct{}
+	leave   func(context.Context) error
 }
 
 // entry is a frame the node read, or one it sent, or the test about to
-// stop the node, or else the node closing its side.
+// stop the node, or the Hello of the node's Leave, or else the node closing
+// its side.
 type entry struct {
 	read *inspectv1.ToNode
 	sent *inspectv1.FromNode
 	stop bool
+	left *inspectv1.Hello
 }
 
 func (s *consoleStream) Recv() (*inspectv1.ToNode, error) {
@@ -86,6 +90,14 @@ func (s *consoleStream) CloseSend() error {
 	defer s.mu.Unlock()
 	s.closed = true
 	s.log = append(s.log, entry{})
+	return nil
+}
+
+func (s *consoleStream) Leave(ctx context.Context, r *inspectv1.LeaveRequest) error {
+	s.add(entry{left: r.GetHello()})
+	if s.leave != nil {
+		return s.leave(ctx)
+	}
 	return nil
 }
 
@@ -296,7 +308,7 @@ type fuzzRequestOf struct {
 }
 
 // closing is the node closing its side of the stream.
-func closing(e entry) bool { return e.read == nil && e.sent == nil && !e.stop }
+func closing(e entry) bool { return e.read == nil && e.sent == nil && !e.stop && e.left == nil }
 
 // checkTunnel is what the node read and sent, against the promises of the
 // tunnel, given the error serve returned once it has, which final says. It
@@ -305,9 +317,18 @@ func closing(e entry) bool { return e.read == nil && e.sent == nil && !e.stop }
 func checkTunnel(log []entry, served error, final bool) (broken, cancelledOpen []string) {
 	open := map[uint64]*fuzzRequestOf{}
 	hello, duplicate, closed, stopped := false, false, false, false
+	var sent *inspectv1.Hello
+	left := 0
 	for i, e := range log {
 		if e.stop {
 			stopped = true
+			continue
+		}
+		if e.left != nil {
+			if !stopped || !proto.Equal(e.left, sent) {
+				broken = append(broken, fmt.Sprintf("Left: frame %d, the node left, stopped %v, with %v", i, stopped, e.left))
+			}
+			left++
 			continue
 		}
 		if closing(e) {
@@ -343,10 +364,10 @@ func checkTunnel(log []entry, served error, final bool) (broken, cancelledOpen [
 			continue
 		}
 		if h := g.GetHello(); h != nil {
-			if i != 0 || h.GetNode().GetName() != "fuzz" || h.GetCluster() != "c" || h.GetServer().GetEventsKept() == 0 {
+			if i != 0 || h.GetNode().GetName() != "fuzz" || h.GetCluster() != "c" || h.GetServer().GetEventsKept() == 0 || !h.GetLeaves() {
 				broken = append(broken, fmt.Sprintf("Hello: frame %d: %v", i, h))
 			}
-			hello = true
+			hello, sent = true, h
 			continue
 		}
 		r := open[g.GetId()]
@@ -383,6 +404,9 @@ func checkTunnel(log []entry, served error, final bool) (broken, cancelledOpen [
 		} else if r.cancelled {
 			cancelledOpen = append(cancelledOpen, fmt.Sprint(id))
 		}
+	}
+	if final && closed != (left == 1) {
+		broken = append(broken, fmt.Sprintf("Left: the node's side closed %v, and it left %d times", closed, left))
 	}
 	if final && duplicate != (codes.Code(codeOf(served)) == codes.InvalidArgument) {
 		broken = append(broken, fmt.Sprintf("Duplicate: a duplicate %v, the stream ended with %v", duplicate, served))

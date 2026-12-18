@@ -23,6 +23,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	Console_Connect_FullMethodName = "/braid.inspect.v1.Console/Connect"
+	Console_Leave_FullMethodName   = "/braid.inspect.v1.Console/Leave"
 )
 
 // ConsoleClient is the client API for Console service.
@@ -41,6 +42,15 @@ const (
 // or the node does once 10s have passed since it stopped.
 type ConsoleClient interface {
 	Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[FromNode, ToNode], error)
+	// Leave tells the console that the node of a stream stops, or lets go of
+	// the console, and so ends the stream: closed, or cut 10s after. The node
+	// calls it as it begins to end the stream, if its Hello was sent and the
+	// stream not cut, and waits 10s at most for the answer, or until the
+	// console closes the stream with OK. A console may thus tell a cut it was
+	// told of from one of a node that died, which says nothing, though the
+	// close waits behind frames the console has yet to read. A Leave may come
+	// before the console has read the Hello it names, of a stream just opened.
+	Leave(ctx context.Context, in *LeaveRequest, opts ...grpc.CallOption) (*LeaveResponse, error)
 }
 
 type consoleClient struct {
@@ -64,6 +74,16 @@ func (c *consoleClient) Connect(ctx context.Context, opts ...grpc.CallOption) (g
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Console_ConnectClient = grpc.BidiStreamingClient[FromNode, ToNode]
 
+func (c *consoleClient) Leave(ctx context.Context, in *LeaveRequest, opts ...grpc.CallOption) (*LeaveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LeaveResponse)
+	err := c.cc.Invoke(ctx, Console_Leave_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ConsoleServer is the server API for Console service.
 // All implementations must embed UnimplementedConsoleServer
 // for forward compatibility.
@@ -80,6 +100,15 @@ type Console_ConnectClient = grpc.BidiStreamingClient[FromNode, ToNode]
 // or the node does once 10s have passed since it stopped.
 type ConsoleServer interface {
 	Connect(grpc.BidiStreamingServer[FromNode, ToNode]) error
+	// Leave tells the console that the node of a stream stops, or lets go of
+	// the console, and so ends the stream: closed, or cut 10s after. The node
+	// calls it as it begins to end the stream, if its Hello was sent and the
+	// stream not cut, and waits 10s at most for the answer, or until the
+	// console closes the stream with OK. A console may thus tell a cut it was
+	// told of from one of a node that died, which says nothing, though the
+	// close waits behind frames the console has yet to read. A Leave may come
+	// before the console has read the Hello it names, of a stream just opened.
+	Leave(context.Context, *LeaveRequest) (*LeaveResponse, error)
 	mustEmbedUnimplementedConsoleServer()
 }
 
@@ -92,6 +121,9 @@ type UnimplementedConsoleServer struct{}
 
 func (UnimplementedConsoleServer) Connect(grpc.BidiStreamingServer[FromNode, ToNode]) error {
 	return status.Error(codes.Unimplemented, "method Connect not implemented")
+}
+func (UnimplementedConsoleServer) Leave(context.Context, *LeaveRequest) (*LeaveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Leave not implemented")
 }
 func (UnimplementedConsoleServer) mustEmbedUnimplementedConsoleServer() {}
 func (UnimplementedConsoleServer) testEmbeddedByValue()                 {}
@@ -121,13 +153,36 @@ func _Console_Connect_Handler(srv interface{}, stream grpc.ServerStream) error {
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Console_ConnectServer = grpc.BidiStreamingServer[FromNode, ToNode]
 
+func _Console_Leave_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LeaveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConsoleServer).Leave(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Console_Leave_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConsoleServer).Leave(ctx, req.(*LeaveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Console_ServiceDesc is the grpc.ServiceDesc for Console service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var Console_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "braid.inspect.v1.Console",
 	HandlerType: (*ConsoleServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Leave",
+			Handler:    _Console_Leave_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "Connect",

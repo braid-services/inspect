@@ -280,12 +280,14 @@ fails to encode.
 ## I15 A node serves a console on a stream it opens, for itself alone
 
 A node connected to a console by `ConnectTo` opens the stream itself,
-sends first its `Hello`, naming itself, its cluster and what it serves,
-and serves on the stream its own Inspector alone: the requests of its
+sends first its `Hello`, naming itself, its cluster, what it serves and
+the stream, by a number drawn at random for it, and serves on the stream
+its own Inspector alone: the requests of its
 port, with the same limits and permissions, each action logged under the
 caller the console names, or the console's target if it names none.
 
-- **Enforced by:** `serve`, which sends the Hello before it reads;
+- **Enforced by:** `serve`, which sends the Hello before it reads, and
+  draws its number;
   `take` and `handler`, which run each request with the Inspector's own
   methods, the caller the console names in its context (`callerOf`)
 - **Guards:** TestConsoleActionsAllowedPerNode, TestConsoleReadsEachNode,
@@ -297,7 +299,9 @@ caller the console names, or the console's target if it names none.
   TestConsoleWatchResumesAcrossReconnect, TestTunnelHelloNotTaken in
   synctest's deadlock panic, and seven other tests of the stream;
   FuzzTunnel (Hello). `callerIgnored`, the caller the console names
-  ignored: TestConsoleActionsAllowedPerNode.
+  ignored: TestConsoleActionsAllowedPerNode. `streamNumberFixed`, each
+  stream of a node with the same number:
+  TestConsoleWatchResumesAcrossReconnect.
 
 ## I16 Each request has one last frame of its ID
 
@@ -354,12 +358,17 @@ ends so. A Hello over the limit ends the stream without sending a frame.
 ## I18 A node that stops ends its requests, then its side of the stream
 
 Once its node has stopped, a node runs no request it reads, whatever its
-ID. It ends each it runs, a watch after its last event, sends the last
-frame of each, then closes its side of the stream, and sends nothing
-more. If the stream has not ended 10s after the node stopped, the node
-ends it, whatever its requests are doing. Once `ConnectTo`'s ctx is done,
-it does the same, but cancels each request it runs: the console sees the
-stream closed, not cut.
+ID. It tells the console it leaves (`Leave`, with the Hello of the
+stream, which says that it does), and ends each request it runs, a watch
+after its last event, sends the last frame of each, then closes its side
+of the stream, and sends nothing more. If the stream has not ended 10s
+after the node stopped, the node ends it, whatever its requests are doing
+and whether or not the console answered the `Leave`, and once the console
+has closed it with OK the node waits for no answer. Once `ConnectTo`'s ctx is
+done, it does the same, but cancels each request it runs: the console
+sees the stream closed, not cut, or cut after a `Leave`. A node sends no
+`Leave` before it has stopped or its ctx is done, nor before its Hello is
+sent, nor when its Hello was not sent or it has seen its stream cut.
 
 - **Enforced by:** `take`, which drops a request read once the node has
   stopped or the ctx is done before it judges a running ID a duplicate,
@@ -368,14 +377,18 @@ stream closed, not cut.
   Hello, requests running and refusals being sent, past a barrier on the
   lock `take` counts them under, then closes its side under the send
   lock, which gRPC does after the frames it holds, its timer started as
-  the node stopped or the ctx ended; `connect`, which opens the stream on
-  a context the ctx does not end
+  the node stopped or the ctx ended, and which calls `Leave` meanwhile,
+  once the Hello is sent and if the stream was not cut by then, with a
+  deadline of its own as long, cancelled if the console closes the stream
+  with OK first; `connect`, which opens the stream on a context the ctx does not
+  end
 - **Builds on:** I07; proc's I40 (Stopped closes once the first Stop has
   returned)
 - **Guards:** TestConsoleStreamClosedOnQuit, TestConsoleStreamEndsWithNode,
-  TestTunnelEndsOnceNodeStopped, TestTunnelHelloBounds,
+  TestTunnelCutNotLeft, TestTunnelEndsOnceNodeStopped,
+  TestTunnelHelloBounds, TestTunnelLeaveMoot, TestTunnelLeaves,
   TestTunnelOnceNodeStopped, TestTunnelOnceQuit, FuzzTunnel
-- **FuzzTunnel:** Closed
+- **FuzzTunnel:** Closed, Left
 - **Broken on purpose:** `closeEarly`, the side closed before the
   requests end: TestConsoleStreamEndsWithNode, and
   TestTunnelEndsOnceNodeStopped and TestTunnelOnceNodeStopped, which
@@ -396,9 +409,26 @@ stream closed, not cut.
   TestTunnelOnceNodeStopped. `quitCuts`, the stream opened on the ctx,
   which cuts it as the ctx ends: TestConsoleStreamClosedOnQuit.
   `quitUnheard`, the drain blind to the ctx: TestConsoleStreamClosedOnQuit,
-  TestTunnelOnceQuit. `takenOnceQuit`, a request read once the ctx is done
-  run: TestTunnelOnceQuit, which hangs. `quitLeavesRequests`, the requests running left
-  to run: TestConsoleStreamClosedOnQuit, TestTunnelOnceQuit.
+  TestTunnelOnceQuit. `takenOnceQuit`, a request read once the ctx is
+  done run: TestTunnelOnceQuit, which hangs. `quitLeavesRequests`, the
+  requests running left to run: TestConsoleStreamClosedOnQuit,
+  TestTunnelOnceQuit. `leavesUnsaid`, no `Leave`:
+  TestConsoleStreamClosedOnQuit, TestConsoleStreamEndsWithNode,
+  TestTunnelLeaves; FuzzTunnel (Left). `helloSilent`, a Hello that does
+  not say the node leaves: TestConsoleStreamClosedOnQuit,
+  TestConsoleStreamEndsWithNode, TestTunnelLeaves; FuzzTunnel (Hello).
+  `unknownLeaveLogged`, a console that does not know `Leave` logged as one
+  that did not hear it: TestTunnelLeaves. `leaveUnbounded`, a `Leave` that
+  waits as long as the console: TestTunnelLeaves, which hangs.
+  `leaveBeforeHello`, a `Leave` before the Hello is sent:
+  TestTunnelCutNotLeft, TestTunnelHelloBounds. `leaveAfterCut`, a
+  `Leave` from a node whose stream was cut as it stopped, or as its Hello
+  went out: TestTunnelCutNotLeft. `leaveNotMoot`, the node
+  held by a `Leave` though the console ended the stream:
+  TestTunnelLeaveMoot. `cutLeaveMoot`, a `Leave` dropped as the stream is
+  cut: TestTunnelLeaveMoot. `mootLeaveLogged`, a `Leave` dropped as the
+  console closes the stream logged as unheard: TestConnectToReturns,
+  TestTunnelLeaveMoot.
 
 ## I19 A node connects again after a randomized wait, until told to stop
 

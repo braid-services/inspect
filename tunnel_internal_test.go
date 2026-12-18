@@ -28,8 +28,8 @@ func served(t *testing.T, in *Inspector) (n *proc.Node, s *consoleStream, done c
 	return servedUntil(t, in, t.Context())
 }
 
-// servedUntil is served, with quit as ConnectTo's ctx.
-func servedUntil(t *testing.T, in *Inspector, quit context.Context) (n *proc.Node, s *consoleStream, done chan error) {
+// started is a node that in inspects, started, stopped at the end of t.
+func started(t *testing.T, in *Inspector) *proc.Node {
 	t.Helper()
 	n, err := proc.NewNode(proc.Config{Admit: proc.AdmitAll, Name: "a", Resolver: proc.StaticResolver{}, Hooks: []proc.Hooks{in.Hooks()}})
 	if err != nil {
@@ -40,6 +40,13 @@ func servedUntil(t *testing.T, in *Inspector, quit context.Context) (n *proc.Nod
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = n.Stop(context.Background()) })
+	return n
+}
+
+// servedUntil is served, with quit as ConnectTo's ctx.
+func servedUntil(t *testing.T, in *Inspector, quit context.Context) (n *proc.Node, s *consoleStream, done chan error) {
+	t.Helper()
+	n = started(t, in)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	s = &consoleStream{ctx: ctx, push: make(chan *inspectv1.ToNode), release: make(chan struct{})}
 	done = make(chan error, 1)
@@ -106,7 +113,7 @@ func TestTunnelHelloBounds(t *testing.T) {
 		}
 		synctest.Wait()
 		if len(s.entries()) > 0 {
-			t.Fatal("closed while sending the Hello")
+			t.Fatal("closed, or left, while sending the Hello")
 		}
 		time.Sleep(closeWait)
 		synctest.Wait()
@@ -235,6 +242,177 @@ func TestTunnelOnceQuit(t *testing.T) {
 	})
 }
 
+// A node that stops tells its console it leaves, with the Hello of its
+// stream, closeWait before it may cut the stream, and waits closeWait at
+// most for the answer: it logs a console that did not hear it, but one that
+// does not know Leave.
+// Guards I18.
+func TestTunnelLeaves(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		leave  func(context.Context) error
+		logged bool
+	}{
+		{"heard", func(context.Context) error { return nil }, false},
+		{"not known", func(context.Context) error { return status.Error(codes.Unimplemented, "no Leave") }, false},
+		{"not heard", func(context.Context) error { return status.Error(codes.Unavailable, "down") }, true},
+		{"unanswered", func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs strings.Builder
+				in := New(WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+				n, s, done := served(t, in)
+				s.leave = tt.leave
+				if err := n.Stop(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				var sent *inspectv1.Hello
+				var left []*inspectv1.Hello
+				for _, e := range s.entries() {
+					if h := e.sent.GetHello(); h != nil {
+						sent = h
+					}
+					if e.left != nil {
+						left = append(left, e.left)
+					}
+				}
+				if len(left) != 1 || !proto.Equal(left[0], sent) || !sent.GetLeaves() {
+					t.Fatalf("the node sent %v, and left with %v", sent, left)
+				}
+				time.Sleep(closeWait)
+				synctest.Wait()
+				select {
+				case err := <-done:
+					if err != errNodeStopped {
+						t.Fatalf("%v", err)
+					}
+				default:
+					t.Fatal("the stream goes on")
+				}
+				if got := strings.Contains(logs.String(), "the console was not told the node leaves"); got != tt.logged {
+					t.Errorf("logged %v: %s", got, logs.String())
+				}
+			})
+		})
+	}
+}
+
+// A node whose stream was cut as it stopped, or as its Hello went out once
+// it had stopped, tells the console nothing, for the console to read the cut
+// as a stop.
+// Guards I18.
+func TestTunnelCutNotLeft(t *testing.T) {
+	left := func(e entry) bool { return e.left != nil }
+	t.Run("as it stops", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			for range 20 { // the drain sees both at once, and takes either
+				in := New(WithLogger(slog.New(slog.DiscardHandler)))
+				n := started(t, in)
+				if err := n.Stop(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancelCause(t.Context())
+				cancel(errors.New("cut"))
+				s := &consoleStream{ctx: ctx, push: make(chan *inspectv1.ToNode), release: make(chan struct{})}
+				_ = in.serve(t.Context(), ctx, cancel, n, s, Console{Target: "console"})
+				if slices.ContainsFunc(s.entries(), left) {
+					t.Fatal("told the console that a node whose stream was cut leaves")
+				}
+			}
+		})
+	})
+	t.Run("as its Hello goes out", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			in := New(WithLogger(slog.New(slog.DiscardHandler)))
+			n := started(t, in)
+			ctx, cancel := context.WithCancelCause(t.Context())
+			s := &consoleStream{ctx: ctx, push: make(chan *inspectv1.ToNode), release: make(chan struct{})}
+			s.holding.Store(true)
+			errCut := errors.New("cut")
+			done := make(chan error, 1)
+			go func() {
+				done <- in.serve(t.Context(), ctx, cancel, n, cutOnSend{s, func() { cancel(errCut) }}, Console{Target: "console"})
+			}()
+			synctest.Wait()
+			if err := n.Stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			close(s.release)
+			if err := <-done; err != errCut {
+				t.Fatalf("%v", err)
+			}
+			if slices.ContainsFunc(s.entries(), left) {
+				t.Fatal("told the console that a node whose stream was cut leaves")
+			}
+		})
+	})
+}
+
+// cutOnSend is a stream cut as soon as a frame is sent on it.
+type cutOnSend struct {
+	*consoleStream
+	cut func()
+}
+
+func (s cutOnSend) Send(f *inspectv1.FromNode) error {
+	defer s.cut()
+	return s.consoleStream.Send(f)
+}
+
+// A Leave that the console has yet to answer once it has closed the stream
+// is moot: the node returns without waiting for it, and logs nothing. One
+// whose stream was cut is not: the console may still hear it, and the node
+// waits for it as long as it would have.
+// Guards I18.
+func TestTunnelLeaveMoot(t *testing.T) {
+	errCut := errors.New("cut")
+	for name, c := range map[string]struct {
+		end  func(s *consoleStream, cut context.CancelCauseFunc)
+		want error
+		moot bool
+	}{
+		"closed": {func(s *consoleStream, _ context.CancelCauseFunc) { close(s.push) }, io.EOF, true},
+		"cut":    {func(_ *consoleStream, cut context.CancelCauseFunc) { cut(errCut) }, errCut, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs strings.Builder
+				in := New(WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+				n := started(t, in)
+				ctx, cancel := context.WithCancelCause(t.Context())
+				s := &consoleStream{ctx: ctx, push: make(chan *inspectv1.ToNode), release: make(chan struct{}), leave: func(ctx context.Context) error {
+					<-ctx.Done()
+					return ctx.Err()
+				}}
+				done := make(chan error, 1)
+				go func() { done <- in.serve(t.Context(), ctx, cancel, n, s, Console{Target: "console"}) }()
+				synctest.Wait()
+				if err := n.Stop(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				began := time.Now()
+				c.end(s, cancel)
+				if err := <-done; err != c.want {
+					t.Fatalf("%v", err)
+				}
+				if waited := time.Since(began); (waited == 0) != c.moot {
+					t.Fatalf("returned %v after the stream ended", waited)
+				}
+				if logged := logs.String(); c.moot && logged != "" || !c.moot && !strings.Contains(logged, "was not told") {
+					t.Errorf("logged %q", logged)
+				}
+			})
+		})
+	}
+}
+
 // endedStream is a stream that ended with err before the Hello: gRPC's
 // Send says io.EOF, and Recv the status, after the frames held.
 type endedStream struct {
@@ -244,6 +422,9 @@ type endedStream struct {
 
 func (*endedStream) Send(*inspectv1.FromNode) error { return io.EOF }
 func (*endedStream) CloseSend() error               { return nil }
+func (*endedStream) Leave(context.Context, *inspectv1.LeaveRequest) error {
+	return nil
+}
 func (s *endedStream) Recv() (*inspectv1.ToNode, error) {
 	if len(s.held) > 0 {
 		f := s.held[0]

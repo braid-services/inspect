@@ -291,6 +291,31 @@ bug dialPastQuit - $tunnel 's/\t\tcase <-ctx\.Done\(\):\n\t\t\tcancel\(context\.
 bug quitUnheard - $tunnel 's/\t\tcase <-quit\.Done\(\):\n\t\t\tcause, quitting = context\.Cause\(quit\), true\n//'
 # The requests running go on once it is done, and the side stays open.
 bug quitLeavesRequests - $tunnel 's/\t\tif quitting \{/\t\tif false \&\& quitting {/'
+# The node does not tell the console it leaves, which then takes its cut
+# for a death.
+bug leavesUnsaid Left $tunnel 's/s\.Leave\(lctx, &inspectv1\.LeaveRequest\{Hello: hello\}\)/error(nil)/'
+# The Hello does not say that the node leaves.
+bug helloSilent Hello $tunnel 's/, Leaves: true//'
+# A console that does not know Leave is logged as one that did not hear it.
+bug unknownLeaveLogged - $tunnel 's/ \&\& status\.Code\(err\) != codes\.Unimplemented//'
+# The Leave goes out before the Hello, of a stream the console knows nothing
+# of yet.
+bug leaveBeforeHello - $tunnel 's/if !<-greeted \|\|/if false \&\& !<-greeted ||/'
+# A Leave from a node whose stream was cut as it stopped, or as its Hello
+# went out.
+bug leaveAfterCut - $tunnel 's/if !<-greeted \|\| ctx\.Err\(\) != nil \{/if !<-greeted {/'
+# A console that does not answer the Leave holds the node's stop for ever.
+bug leaveUnbounded - $tunnel 's/context\.WithTimeout\(context\.WithoutCancel\(quit\), closeWait\)/context.WithTimeout(context.WithoutCancel(quit), time.Hour)/'
+# A Leave the console has yet to answer holds the node though the console
+# has ended the stream.
+bug leaveNotMoot - $tunnel 's/\t\t\tstop\(\) \/\/ the console closed the stream[^\n]*\n//'
+# A Leave cancelled as the stream is cut, for the console to miss.
+bug cutLeaveMoot - $tunnel 's/ \&\& errors\.Is\(context\.Cause\(ctx\), io\.EOF\)//'
+# A moot Leave is logged as one the console did not hear.
+bug mootLeaveLogged - $tunnel 's/ \&\& !errors\.Is\(lctx\.Err\(\), context\.Canceled\)//'
+# Every stream of a node has the same number, so a console takes the Leave
+# of one for another's.
+bug streamNumberFixed - $tunnel 's/Stream: rand\.Uint64\(\)/Stream: 1/'
 
 [ "$mode" != list ] || exit 0
 bugs=${BUGS:-}
