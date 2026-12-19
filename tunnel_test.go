@@ -32,7 +32,10 @@ import (
 // console is a fake console: it serves Console in memory, and keeps each
 // node's latest stream by the name its Hello gives. While refusing, it
 // ends each stream once it has its Hello; while unreachable, a dial to it
-// never completes. It counts the dials to it.
+// never completes. While it hears nodes out, it ends a stream whose node
+// closed its side only once told that the node leaves, or the stream is cut:
+// one that ends it first may never be told, as the Leave is then moot. It
+// counts the dials to it.
 type console struct {
 	inspectv1.UnimplementedConsoleServer
 	mu          sync.Mutex
@@ -41,6 +44,7 @@ type console struct {
 	streams     map[string]*nodeStream
 	refusing    bool
 	unreachable bool
+	hearsOut    bool
 	dials       int
 	left        []*inspectv1.Hello // of each Leave
 }
@@ -51,7 +55,9 @@ type nodeStream struct {
 	at     time.Time // when its Hello came
 	s      grpc.BidiStreamingServer[inspectv1.FromNode, inspectv1.ToNode]
 	ended  chan struct{}
-	hungUp bool // the node closed its side, once ended
+	hungUp bool          // the node closed its side, once ended
+	left   chan struct{} // closed at its first Leave
+	leave  func()        // closes left
 	mu     sync.Mutex
 	asked  map[uint64]chan *inspectv1.FromNode // each request's frames, by ID
 	stray  []*inspectv1.FromNode               // frames of no request asked
@@ -99,10 +105,11 @@ func (c *console) Connect(s grpc.BidiStreamingServer[inspectv1.FromNode, inspect
 	if err != nil {
 		return err
 	}
-	ns := &nodeStream{hello: f.GetHello(), at: time.Now(), s: s, ended: make(chan struct{}), asked: map[uint64]chan *inspectv1.FromNode{}}
+	ns := &nodeStream{hello: f.GetHello(), at: time.Now(), s: s, ended: make(chan struct{}), left: make(chan struct{}), asked: map[uint64]chan *inspectv1.FromNode{}}
+	ns.leave = sync.OnceFunc(func() { close(ns.left) })
 	defer close(ns.ended)
 	c.mu.Lock()
-	refusing := c.refusing
+	refusing, hearsOut := c.refusing, c.hearsOut
 	if !refusing {
 		c.streams[ns.hello.GetNode().GetName()] = ns
 	}
@@ -114,6 +121,12 @@ func (c *console) Connect(s grpc.BidiStreamingServer[inspectv1.FromNode, inspect
 		f, err := s.Recv()
 		if errors.Is(err, io.EOF) { // the node closed its side
 			ns.hungUp = true
+			if hearsOut {
+				select {
+				case <-ns.left:
+				case <-s.Context().Done():
+				}
+			}
 			return nil
 		}
 		if err != nil {
@@ -133,6 +146,9 @@ func (c *console) Leave(_ context.Context, r *inspectv1.LeaveRequest) (*inspectv
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.left = append(c.left, r.GetHello())
+	if ns := c.streams[r.GetHello().GetNode().GetName()]; ns != nil && ns.hello.GetStream() == r.GetHello().GetStream() {
+		ns.leave()
+	}
 	return &inspectv1.LeaveResponse{}, nil
 }
 
@@ -143,7 +159,8 @@ func (c *console) leaves() []*inspectv1.Hello {
 	return slices.Clone(c.left)
 }
 
-// leftOnce checks that the console was told once that the node of ns leaves.
+// leftOnce checks that the console, which hears nodes out, was told once that
+// the node of ns leaves.
 func (c *console) leftOnce(t *testing.T, ns *nodeStream) {
 	t.Helper()
 	if left := c.leaves(); len(left) != 1 || !proto.Equal(left[0], ns.hello) || !ns.hello.GetLeaves() {
@@ -713,6 +730,7 @@ func TestConsoleFramesTooLarge(t *testing.T) {
 func TestConsoleStreamClosedOnQuit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		con := newConsole(t)
+		con.hearsOut = true
 		ctx, quit := context.WithCancel(t.Context())
 		in := inspect.New(inspect.WithLogger(quiet))
 		done := make(chan error, 1)
@@ -750,6 +768,7 @@ func TestConsoleStreamClosedOnQuit(t *testing.T) {
 func TestConsoleStreamEndsWithNode(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		con := newConsole(t)
+		con.hearsOut = true
 		c := connected(t, con, nil, "a")
 		a := c.Node("a")
 		ns := con.node(t, "a")

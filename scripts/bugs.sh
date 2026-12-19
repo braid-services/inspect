@@ -301,6 +301,8 @@ bug unknownLeaveLogged - $tunnel 's/ \&\& status\.Code\(err\) != codes\.Unimplem
 # The Leave goes out before the Hello, of a stream the console knows nothing
 # of yet.
 bug leaveBeforeHello - $tunnel 's/if !<-greeted \|\|/if false \&\& !<-greeted ||/'
+# The Leave waits for the requests to end, which one stuck sending never does.
+bug leaveLate - $tunnel 's/if !<-greeted \|\|/if t.wg.Wait(); !<-greeted ||/'
 # A Leave from a node whose stream was cut as it stopped, or as its Hello
 # went out.
 bug leaveAfterCut - $tunnel 's/if !<-greeted \|\| ctx\.Err\(\) != nil \{/if !<-greeted {/'

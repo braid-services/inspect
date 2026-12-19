@@ -421,7 +421,8 @@ sent, nor when its Hello was not sent or it has seen its stream cut.
   that did not hear it: TestTunnelLeaves. `leaveUnbounded`, a `Leave` that
   waits as long as the console: TestTunnelLeaves, which hangs.
   `leaveBeforeHello`, a `Leave` before the Hello is sent:
-  TestTunnelCutNotLeft, TestTunnelHelloBounds. `leaveAfterCut`, a
+  TestTunnelCutNotLeft, TestTunnelHelloBounds. `leaveLate`, a `Leave` that
+  waits for the requests to end: TestTunnelOnceQuit. `leaveAfterCut`, a
   `Leave` from a node whose stream was cut as it stopped, or as its Hello
   went out: TestTunnelCutNotLeft. `leaveNotMoot`, the node
   held by a `Leave` though the console ended the stream:

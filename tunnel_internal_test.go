@@ -185,8 +185,9 @@ func TestTunnelOnceNodeStopped(t *testing.T) {
 }
 
 // A node whose ConnectTo's ctx is done runs no request it reads from then
-// on, whatever its ID: it cancels those it runs, then closes its side, and
-// ends the stream itself if it has not ended closeWait after.
+// on, whatever its ID: it says that it leaves while one still runs, cancels
+// those it runs, then closes its side, and ends the stream itself if it has not
+// ended closeWait after.
 // Guards I18.
 func TestTunnelOnceQuit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -207,6 +208,9 @@ func TestTunnelOnceQuit(t *testing.T) {
 		left := errors.New("left")
 		quit(left)
 		synctest.Wait()
+		if !slices.ContainsFunc(s.entries(), func(e entry) bool { return e.left != nil }) {
+			t.Fatal("no Leave while the watch is stuck sending")
+		}
 		push(&inspectv1.ToNode{Id: 2, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}})
 		push(&inspectv1.ToNode{Id: 1, Request: &inspectv1.ToNode_GetNode{GetNode: &inspectv1.GetNodeRequest{}}}) // the watch's ID
 		s.holding.Store(false)
