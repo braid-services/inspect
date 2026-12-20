@@ -348,12 +348,14 @@ ends so. A Hello over the limit ends the stream without sending a frame.
   size check
 - **Builds on:** I12
 - **Guards:** TestConsoleFramesTooLarge, TestConsoleRequestsCapped,
-  TestTunnelFrameLimit, TestTunnelHelloBounds, FuzzTunnel
+  TestFinishedRequestLetGo, TestTunnelFrameLimit, TestTunnelHelloBounds,
+  FuzzTunnel
 - **FuzzTunnel:** Bounded, Released
 - **Broken on purpose:** `uncappedRequests`: TestConsoleRequestsCapped;
   FuzzTunnel (Bounded). `framesUnchecked`, no size check:
   TestConsoleFramesTooLarge. `frameBoundary`, a frame of 4 MiB refused:
-  TestTunnelFrameLimit.
+  TestTunnelFrameLimit. A request's context kept once it ended, until the
+  stream does: TestFinishedRequestLetGo.
 
 ## I18 A node that stops ends its requests, then its side of the stream
 

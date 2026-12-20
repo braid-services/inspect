@@ -360,8 +360,14 @@ func TestTextMap(t *testing.T) {
 	if got := textMap(valid); !maps.Equal(got, valid) || reflect.ValueOf(got).UnsafePointer() != reflect.ValueOf(valid).UnsafePointer() {
 		t.Fatalf("a valid map is not passed as it is: %v", got)
 	}
-	if got := textMap(map[string]string{"k\xff": "v", "k": "v\xff"}); !maps.Equal(got, map[string]string{"k�": "v", "k": "v�"}) {
-		t.Fatalf("%q", got)
+	for _, tc := range []struct{ m, want map[string]string }{
+		{map[string]string{"k\xff": "v"}, map[string]string{"k�": "v"}},
+		{map[string]string{"k": "v\xff"}, map[string]string{"k": "v�"}},
+		{map[string]string{"k\xff": "v", "k": "v\xff"}, map[string]string{"k�": "v", "k": "v�"}},
+	} {
+		if got := textMap(tc.m); !maps.Equal(got, tc.want) {
+			t.Fatalf("%q: %q, want %q", tc.m, got, tc.want)
+		}
 	}
 }
 

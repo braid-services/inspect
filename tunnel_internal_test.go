@@ -548,6 +548,23 @@ func TestStreamKeepsRPCError(t *testing.T) {
 	}
 }
 
+// A request that ended lets go of its context, which the stream's would
+// hold for as long as it runs.
+// Guards I17.
+func TestFinishedRequestLetGo(t *testing.T) {
+	s := &consoleStream{ctx: t.Context()}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tn := &tunnel{s: s, running: map[uint64]context.CancelFunc{7: cancel}}
+	tn.finish(7, end(nil))
+	if ctx.Err() == nil || len(tn.running) != 0 {
+		t.Fatalf("a request that ended: its context %v, %d running", ctx.Err(), len(tn.running))
+	}
+	if log := s.entries(); len(log) != 1 || log[0].sent.GetId() != 7 {
+		t.Fatalf("sent %v", log)
+	}
+}
+
 // A frame of maxFrame bytes is sent as it is, and one a byte longer is
 // sent as ResourceExhausted, gRPC taking no message over maxFrame.
 // Guards I17.
