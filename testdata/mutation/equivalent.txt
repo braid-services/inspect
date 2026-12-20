@@ -1,18 +1,19 @@
 # Mutants of the package that scripts/mutate.sh reports as living and that
-# are equivalent: nothing observable changes, or only which of the errors
-# the package's contract allows comes back. One a line, "key  why it is
+# are equivalent: nothing observable changes, or only which of the errors the
+# package's contract allows comes back. One a line, "key  why it is
 # equivalent", the key as the script prints it: the first 16 hex digits of
 # the SHA-1 of the file's name, the lines the mutant changes with two lines
-# around them, and the lines that replace them, with no line numbers. A
-# mutant whose hash an earlier one in the same file has, in line order,
-# gets "-n" appended, n counting from 2. An edit to those lines makes a new
-# key, and the survivor is judged again. The script never removes a defer
-# or go statement, a :=, a send or a return, or a statement directly in a
-# select case, but it empties a whole branch, those included. gremlins'
-# equivalent mutants are marked on their line instead: //nomutant:<type>
-# <reason>.
+# around them, and the lines that replace them, before the script repairs
+# any, with no line numbers. A mutant whose hash an earlier one in the same
+# file has, in line order, gets "-n" appended, n counting from 2. An edit to
+# those lines makes a new key, and the survivor is judged again. The script
+# never removes a defer or go statement, a :=, a send or a return, or a
+# statement directly in a select case, but it empties a whole branch, those
+# included. gremlins' equivalent mutants are marked on their line instead:
+# //nomutant:<type> <reason>.
 453bfa2579a43181  events.go watch: a filtered event ends the batch instead of being skipped: pos has passed it, and the next batch begins after it
 c109b49e36a93f7e  server.go list: past the limit, listed stays at the limit and every further match only sets More again
 427a7b2c4348293d  tunnel.go streamed: when ctx.Err() is nil, status.FromContextError(nil).Err() is also nil
-a6fa544ebf3a5510  tunnel.go serve: the send lock kept once the node's side is closed: nothing sends after it, as requests read since are dropped, and those taken and the refusals have ended
-b9ec5d3ebde76341  tunnel.go connect: the dial's goroutine not waited for: once the dial returns it chooses at once between the node's stop and the open stream, as it does waited for; waiting settles that choice before serve, which a stop in the same instant ends either way
+12bc6d05bdaf219b  tunnel.go serve: the send lock kept once the node's side is closed: nothing sends after it, as requests read since are dropped, and those taken and the refusals have ended
+67ef86991ad2a688  tunnel.go connect: the dial's goroutine not waited for: once the dial returns it chooses at once between the node's stop and the open stream, as it does waited for; waiting settles that choice before serve, which a stop in the same instant ends either way
+7283ef4720690c6c  tunnel.go serve: late not stopped once the stream has ended, whose cause it changes no more; had it fired, closeWait has passed for the Leave too
