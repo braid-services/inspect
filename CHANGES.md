@@ -3,6 +3,28 @@
 Each release says what broke and how to move, what was added, and what was
 fixed.
 
+## v0.7.0 (2026-12-21)
+
+`ConnectTo` now tells the console when the node stops or the caller
+cancels the context. It ends the requests and closes its side of the
+stream in both cases. Allow up to ten seconds for the console to
+acknowledge the departure or close the stream.
+
+The new `Console.Leave` RPC names the stream by its `Hello`, including
+`Hello.stream`. A console can receive the notice before it reads that
+`Hello`. Only expect a notice from a node that sets `Hello.leaves`.
+Older consoles still work: the node tolerates an unimplemented RPC.
+When regenerating the bindings, implement `Leave` or embed
+`UnimplementedConsoleServer`; update any hand-written clients too.
+
+Requires Go 1.27.5 and [proc v0.7.0](https://github.com/braid-services/proc/releases/tag/v0.7.0).
+`Receive` now reports an exit before queued mail. To finish queued work,
+ask the process to stop with a message rather than calling `Exit`.
+
+```sh
+go get braid.services/inspect@v0.7.0
+```
+
 ## v0.6.0 (2026-12-16)
 
 Upgrade consoles before nodes. `ListProcesses` now streams its results.
